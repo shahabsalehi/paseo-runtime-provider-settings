@@ -70,6 +70,7 @@ export class GeminiConfigDriver implements ProviderConfigDriver {
   getBundledSchema() { return schema; }
   getMergeRule() { return merge; }
   getGlobalPrimaryPath() { return this.globalFile; }
+  getManagedDirectory() { return dirname(this.systemFile); }
   getWorkspaceConfigHint() { return "<workspace>/.gemini/settings.json"; }
 
   validateWrite(data: Record<string, unknown>, path?: readonly JsonPathSegment[]) {

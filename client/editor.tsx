@@ -10,6 +10,7 @@ import {
   getPaseoLaunchPolicyRpc,
   getRawTextRpc,
   listProvidersRpc,
+  ProfileNameSchema,
   refreshSchemasRpc,
   saveRawTextRpc,
   updateSettingRpc,
@@ -21,6 +22,9 @@ import {
   type WorkspaceSummary,
 } from "../shared/contracts";
 import { SafeCodeInput } from "./code-input";
+import { resourceSections, type ResourceKind } from "../shared/resources";
+import { NavigationRow } from "./navigation-row";
+import { ResourceEditor } from "./resource-editor";
 import { RawEditorView } from "./raw-editor";
 import { SchemaNodeEditor } from "./schema-renderer";
 
@@ -61,35 +65,6 @@ const CATEGORY_ICONS: Record<string, string> = {
   "System & Experimental": "Settings2",
 };
 
-function NavigationRow({
-  theme, label, hint, icon, onPress,
-}: {
-  theme: PluginTheme;
-  label: string;
-  hint?: string;
-  icon?: string;
-  onPress(): void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingVertical: 10,
-        paddingHorizontal: 14, backgroundColor: pressed ? theme.colors.surface2 : "transparent",
-      })}
-    >
-      {icon ? <Icon name={icon} size={17} color={theme.colors.foregroundMuted} /> : null}
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>{label}</Text>
-        {hint ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{hint}</Text> : null}
-      </View>
-      <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
-    </Pressable>
-  );
-}
-
 function filterNode(node: UiSchemaNode, query: string): UiSchemaNode | null {
   if (!query || `${node.key} ${node.title} ${node.description} ${node.section}`.toLowerCase().includes(query)) return node;
   const properties = node.properties?.flatMap((child) => {
@@ -122,7 +97,12 @@ export function ProviderSettingsEditor({
   const [selectedPaseoProviderId, setSelectedPaseoProviderId] = useState<string>();
   const [workspaceScope, setWorkspaceScope] = useState<ScopeKind | null>(null);
   const [view, setView] = useState<EditorView>("form");
+  const [resourceKind, setResourceKind] = useState<ResourceKind>();
+  const [expandedFiles, setExpandedFiles] = useState(false);
   const [managedPath, setManagedPath] = useState<string>();
+  const [selectedFile, setSelectedFile] = useState<string>();
+  const [profileName, setProfileName] = useState<string>();
+  const [newProfile, setNewProfile] = useState<string | null>(null);
   const [rawDraft, setRawDraft] = useState<{ content: string; revision: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSection, setSelectedSection] = useState<string | null>(null);
@@ -134,7 +114,7 @@ export function ProviderSettingsEditor({
   const listProviders = useRpc(listProvidersRpc);
   const hostData = useQuery({
     queryKey: ["providerSettings.providers", hostId],
-    enabled: !targets,
+    enabled: !targets || mode === "workspace",
     queryFn: () => listProviders({}),
   });
   const provider = hostData.data?.providers.find((entry) => entry.id === providerId);
@@ -156,13 +136,13 @@ export function ProviderSettingsEditor({
   const saveRawText = useRpc(saveRawTextRpc);
   const refreshSchemas = useRpc(refreshSchemasRpc);
 
-  const location = { providerId, targetId: effectiveTargetId, workspacePath: workspacePath ?? undefined };
+  const location = { providerId, targetId: effectiveTargetId, workspacePath: workspacePath ?? undefined, profileName };
 
   const canQuery = mode === "global" || Boolean(workspacePath);
 
   const configQuery = useQuery({
     queryKey: ["providerSettings.state", hostId, location],
-    enabled: canQuery,
+    enabled: canQuery && !resourceKind,
     queryFn: () => getConfigState(location),
   });
 
@@ -176,13 +156,15 @@ export function ProviderSettingsEditor({
   const formatLabel = (target?.format ?? "jsonc").toUpperCase();
   const workspaceScopes = target?.scopes.filter((scope) => scope.writable &&
     (scope.id === "workspace" || scope.id === "workspace_local")) ?? [];
-  const editingScope: ScopeKind = mode === "global" ? "global"
+  const editingScope: ScopeKind = mode === "global" ? (profileName ? "profile" : "global")
     : workspaceScopes.find((scope) => scope.id === workspaceScope)?.id ?? workspaceScopes[0]?.id ?? "workspace";
-  const locator = { ...location, scope: editingScope };
+  const files = configQuery.data?.scopes.filter((file) => file.scope === editingScope) ?? [];
+  const activeScopeState = selectedFile ? files.find((file) => file.filePath === selectedFile) : files.at(-1);
+  const locator = { ...location, scope: editingScope, filePath: activeScopeState?.filePath, revision: activeScopeState?.revision };
   const rawScope = managedPath ? "managed" : editingScope;
-  const rawLocator = { ...location, scope: rawScope, filePath: managedPath };
-  const activeScopeState = configQuery.data?.scopes.find((scope) => scope.scope === editingScope);
-  const scopeReadOnly = activeScopeState?.writable === false;
+  const rawLocator = { ...location, scope: rawScope, filePath: managedPath ?? locator.filePath };
+  const scopeReadOnly = !activeScopeState?.writable;
+  const showLayers = (providerId === "opencode" && effectiveTargetId === "runtime") || Boolean(profileName);
 
   const rawQuery = useQuery({
     queryKey: ["providerSettings.raw", hostId, rawLocator],
@@ -191,9 +173,12 @@ export function ProviderSettingsEditor({
     queryFn: () => getRawText(rawLocator),
   });
 
-  async function onSaveSuccess(next: ConfigState, { providerId, targetId, workspacePath, scope }: typeof locator) {
+  async function onSaveSuccess(next: ConfigState, { providerId, targetId, workspacePath, scope, profileName }: typeof locator) {
     // Navigation can change the active editor while the submitted RPC is in flight.
-    const submitted = { providerId, targetId, workspacePath };
+    const submitted = { providerId, targetId, workspacePath, profileName };
+    if (providerId === "codex") {
+      void queryClient.invalidateQueries({ queryKey: ["providerSettings.state", hostId, { providerId }], refetchType: "none" });
+    }
     queryClient.setQueryData(["providerSettings.state", hostId, submitted], next);
     setLastMutationError(null);
     toast.show(next.target.reloadHint, { variant: "success" });
@@ -203,7 +188,8 @@ export function ProviderSettingsEditor({
   function onSaveFailure(err: unknown, submitted: typeof location & { scope?: ScopeKind }) {
     const msg = err instanceof Error ? err.message : "Failed to update configuration";
     if (submitted.providerId === providerId && submitted.targetId === effectiveTargetId &&
-        submitted.workspacePath === location.workspacePath && (!submitted.scope || submitted.scope === editingScope)) {
+        submitted.workspacePath === location.workspacePath && submitted.profileName === profileName &&
+        (!submitted.scope || submitted.scope === editingScope)) {
       setLastMutationError(msg);
     }
     toast.error(msg);
@@ -250,6 +236,8 @@ export function ProviderSettingsEditor({
   const sections = useMemo(() => {
     const groups = new Map<string, UiSchemaNode[]>();
     for (const node of configQuery.data?.schemaNodes ?? []) {
+      if (providerId === "codex" && (node.key === "profile" || node.key === "profiles" ||
+          (editingScope === "profile" && node.key === "projects"))) continue;
       if (!query && node.deprecated && !showLegacy && localValues[node.key] === undefined) continue;
       const match = filterNode(node, query);
       if (!match) continue;
@@ -258,10 +246,11 @@ export function ProviderSettingsEditor({
       else groups.set(node.section, [match]);
     }
     return groups;
-  }, [configQuery.data?.schemaNodes, localValues, query, showLegacy]);
+  }, [configQuery.data?.schemaNodes, localValues, query, showLegacy, providerId, editingScope]);
 
   function selectWorkspace(next: WorkspaceSummary, destination: EditorView) {
     setWorkspace(next);
+    setSelectedFile(undefined);
     setLastMutationError(null);
     setSearchQuery("");
     setSelectedSection(null);
@@ -270,6 +259,8 @@ export function ProviderSettingsEditor({
 
   function changeMode(next: "global" | "workspace") {
     setMode(next);
+    setSelectedFile(undefined);
+    setNewProfile(null);
     setView("form");
     setTargetId(null);
     setSelectedSection(null);
@@ -299,14 +290,75 @@ export function ProviderSettingsEditor({
         setView(view === "options" || view === "paseo" ? "form" : "options");
       }
     : selectedSection || query ? () => { setSelectedSection(null); setSearchQuery(""); }
-      : mode === "global" && initialMode === "workspace" ? () => changeMode("workspace") : onBack;
+      : mode !== initialMode ? () => changeMode(initialMode) : onBack;
   const backLabel = view === "effective" || view === "raw" ? "Back to Options"
     : view === "options" || view === "paseo" ? "Back to settings" : selectedSection || query ? "Back to categories"
-      : mode === "global" && initialMode === "workspace" ? "Back to workspace settings" : "Back to Runtime Providers";
+      : mode !== initialMode ? `Back to ${initialMode} settings` : "Back to Runtime Providers";
   const showIndex = view === "form" && !query && !selectedSection && sections.size > 1;
   const currentWorkspace = workspace ?? availableWorkspaces.find((ws) => ws.directory === workspacePath);
   const notices = configQuery.data?.runtimeNotices ?? [];
   const buttonStyle = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
+  const filePicker = files.length > 1 || (selectedFile && !activeScopeState) ? (
+    <SettingsSelect label="Save changes to" value={activeScopeState?.filePath ?? ""}
+      hint="Only this file will change. Later files can override its values."
+      options={files.map((file) => ({ value: file.filePath, label: file.label }))}
+      disabled={isMutating}
+      onValueChange={(path) => { setSelectedFile(path); setLastMutationError(null); }}
+    />
+  ) : null;
+
+  const profiles = configQuery.data?.profiles ?? [];
+  function selectProfile(name?: string) {
+    setProfileName(name);
+    setNewProfile(null);
+    setLastMutationError(null);
+  }
+  const profileError = !newProfile ? null : !ProfileNameSchema.safeParse(newProfile).success
+    ? "Use letters, numbers, underscores or hyphens." : profiles.includes(newProfile) ? "That profile already exists. Select it above." : null;
+  const profilePicker = providerId === "codex" && (mode === "global" || profiles.length || profileName) ? (
+    <SettingsCard>
+      <SettingsSelect label="Profile preview" value={profileName ?? ""}
+        hint={mode === "workspace"
+          ? "Only workspace settings are edited. This preview won’t switch sessions."
+          : profileName ? `Editing ${profileName}.config.toml. No session will switch.`
+          : "Editing config.toml. Named files work with Codex 0.134 and later."}
+        options={[
+          { value: "", label: "Base settings" },
+          ...profiles.map((name) => ({ value: name, label: name })),
+          ...(profileName && !profiles.includes(profileName) ? [{ value: profileName, label: `${profileName} (new)` }] : []),
+          ...(mode === "global" ? [{ value: ":new", label: "New profile…" }] : []),
+        ]}
+        disabled={isMutating}
+        onValueChange={(name) => name === ":new" ? setNewProfile("") : selectProfile(name || undefined)}
+      />
+      {newProfile !== null ? (
+        <View style={{ padding: 14, gap: 8 }}>
+          <SafeCodeInput theme={theme} accessibilityLabel="New profile name" placeholder="e.g. deep-review"
+            value={newProfile} onChangeText={setNewProfile} editable={!isMutating}
+            onSubmitEditing={() => { if (newProfile && !profileError && !isMutating) selectProfile(newProfile); }} />
+          {profileError ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{profileError}</Text> : null}
+          <SettingsAction label="The file is created on your first save." actionLabel="Use profile"
+            disabled={!newProfile || Boolean(profileError) || isMutating} onPress={() => selectProfile(newProfile)} />
+          <SettingsAction label="Keep the current selection" actionLabel="Cancel" onPress={() => setNewProfile(null)} />
+        </View>
+      ) : null}
+    </SettingsCard>
+  ) : null;
+
+  if (resourceKind) return (
+    <ResourceEditor key={mode} location={{ providerId, profileName, workspacePath: workspacePath ?? undefined, kind: resourceKind }}
+      hostId={hostId} provider={providerLabel} theme={theme} compact={compact} inSettings={inSettings}
+      onWorkspace={() => { setResourceKind(undefined); setWorkspace(null); changeMode("workspace"); }}
+      onGlobal={() => changeMode("global")}
+      onBack={() => setResourceKind(undefined)} />
+  );
+  const resources = view === "form" && effectiveTargetId === "runtime" && (!selectedSection || query)
+    ? (Object.keys(resourceSections) as ResourceKind[]).filter((kind) => {
+        const { title, hint, search, providers } = resourceSections[kind];
+        if (providers && !providers.includes(providerId)) return false;
+        const aliases = kind === "skills" && providerId === "codex" ? "slash commands custom prompts" : "";
+        return !query || `${title} ${hint} ${search} ${aliases}`.toLowerCase().includes(query);
+      }) : [];
 
   function body(content: ReactNode) {
     const style = { padding: compact ? 12 : 18, gap: 14 };
@@ -341,6 +393,7 @@ export function ProviderSettingsEditor({
           }}>
             {view === "paseo" ? "PASEO HOST" : managedPath ? "MANAGED POLICY · READ ONLY" : mode === "workspace" ? "WORKSPACE SCOPE" : "GLOBAL SCOPE"}
             {view !== "paseo" && !managedPath && scopeDetail ? ` · ${scopeDetail}` : ""}
+            {view !== "paseo" && profileName ? ` · ${mode === "workspace" ? "PREVIEW" : "PROFILE"}: ${profileName}` : ""}
           </Text>
           <Text numberOfLines={1} accessibilityRole="header" style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "700" }}>
             {title}
@@ -404,6 +457,7 @@ export function ProviderSettingsEditor({
       ) : view === "options" ? body(
         <>
           <SettingsSection title="Editing target">
+            {profilePicker}
             <SettingsCard>
               {mode === "workspace" && availableWorkspaces.length > 1 ? (
                 <SettingsSelect
@@ -426,6 +480,7 @@ export function ProviderSettingsEditor({
                   disabled={isMutating}
                   onValueChange={(id) => {
                     setTargetId(id);
+                    setSelectedFile(undefined);
                     setSelectedSection(null);
                     setSearchQuery("");
                     setLastMutationError(null);
@@ -435,16 +490,15 @@ export function ProviderSettingsEditor({
                 <SettingsSelect<ScopeKind> label="Write to" value={editingScope}
                   options={workspaceScopes.map((scope) => ({ value: scope.id, label: scope.label }))}
                   disabled={isMutating}
-                  onValueChange={(scope) => { setWorkspaceScope(scope); setLastMutationError(null); }}
+                  onValueChange={(scope) => { setWorkspaceScope(scope); setSelectedFile(undefined); setLastMutationError(null); }}
                 />
               ) : null}
-              {initialMode === "workspace" ? (
-                <NavigationRow theme={theme}
-                  label={mode === "workspace" ? "Open Global Defaults" : "Back to workspace settings"}
-                  icon={mode === "workspace" ? "Globe" : "FolderGit2"}
-                  onPress={() => changeMode(mode === "workspace" ? "global" : "workspace")}
-                />
-              ) : null}
+              {filePicker}
+              <NavigationRow theme={theme}
+                label={mode === "workspace" ? "Open Global Defaults" : initialMode === "workspace" ? "Back to workspace settings" : "Choose a workspace"}
+                icon={mode === "workspace" ? "Globe" : "FolderGit2"}
+                onPress={() => { if (mode === "global" && initialMode === "global") setWorkspace(null); changeMode(mode === "workspace" ? "global" : "workspace"); }}
+              />
               {activeScopeState?.filePath ? (
                 <Text selectable style={{ padding: 14, color: theme.colors.foregroundMuted, fontSize: 12 }}>
                   {activeScopeState.filePath}
@@ -452,6 +506,20 @@ export function ProviderSettingsEditor({
               ) : null}
             </SettingsCard>
           </SettingsSection>
+          {showLayers && configQuery.data ? (
+            <SettingsSection title="File order · later settings win">
+              <SettingsCard>
+                {configQuery.data.scopes.map((file, index) => (
+                  <SettingsRow key={file.filePath} label={`${index + 1}. ${file.label}`}
+                    hint={[
+                      file === activeScopeState && file.writable ? "Saving here" : file.scope === "project" ? "From parent folder · read only"
+                        : file.writable ? "Not selected" : "Read only",
+                      !file.exists ? "Created on first save" : file.parseErrors.length ? "Check file syntax" : null,
+                    ].filter(Boolean).join(" · ")} />
+                ))}
+              </SettingsCard>
+            </SettingsSection>
+          ) : null}
           <SettingsSection title="Advanced">
             <SettingsCard>
               <NavigationRow theme={theme} label="Effective settings" hint="Read-only view of the combined native files."
@@ -487,9 +555,12 @@ export function ProviderSettingsEditor({
           ) : null}
         </>,
       ) : configQuery.isLoading ? <Loading /> : configQuery.isError ? body(
-        <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>
-          {configQuery.error instanceof Error ? configQuery.error.message : "Failed to load configuration"}
-        </Text>,
+        <>
+          <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>
+            {configQuery.error instanceof Error ? configQuery.error.message : "Failed to load configuration"}
+          </Text>
+          {profileName ? <SettingsAction label="Profile unavailable" actionLabel="Use base settings" onPress={() => selectProfile()} /> : null}
+        </>,
       ) : view === "raw" && (!scopeReadOnly || managedPath) ? body(
         <RawEditorView
           theme={theme}
@@ -516,10 +587,23 @@ export function ProviderSettingsEditor({
               </Pressable>
             ) : null}
           </View>
+          {view === "form" ? profilePicker : null}
+          {profileName && configQuery.data?.scopes.some((file) => file.scope === "profile" && file.parseErrors.length) ? (
+            <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>
+              {profileName}.config.toml has invalid TOML. Fix it under Global Defaults → Settings options → Raw TOML.
+            </Text>
+          ) : null}
+          {showLayers && providerId === "opencode" && view === "form" && (filePicker || mode === "workspace") ? (
+            <SettingsCard>
+              {filePicker ?? <NavigationRow theme={theme} icon="FileCode" label={`Saving to ${activeScopeState?.label ?? "no file"}`}
+                hint="See which settings take priority." onPress={() => setView("options")} />}
+            </SettingsCard>
+          ) : null}
           {readOnly || activeScopeState?.parseErrors.length || lastMutationError ? (
             <View style={{ gap: 4 }}>
               {readOnly ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-                {scopeReadOnly ? "This workspace scope is read-only."
+                {!activeScopeState ? "This file is unavailable. Choose another file in Settings options."
+                  : scopeReadOnly ? "This workspace scope is read-only."
                   : "Read-only preview of native files. Does not include settings that Paseo applies at launch."}
               </Text> : null}
               {activeScopeState?.parseErrors.length ? (
@@ -535,6 +619,22 @@ export function ProviderSettingsEditor({
               fontSize: 13,
             }}>{notice.title}</Text>
           ))}
+          {resources.length ? (
+            <SettingsSection title="Customizations">
+              <SettingsCard>
+                {(query || expandedFiles ? resources : resources.slice(0, 3)).map((kind) => (
+                  <NavigationRow key={kind} theme={theme} label={resourceSections[kind].title} icon={resourceSections[kind].icon}
+                    hint={kind === "skills" && providerId === "codex" ? "Use skills instead of legacy slash commands for reusable prompts."
+                      : resourceSections[kind].hint} onPress={() => setResourceKind(kind)} />
+                ))}
+                {!query && resources.length > 3 ? (
+                  <NavigationRow theme={theme} label={expandedFiles ? "Show fewer" : "More customizations"} icon={expandedFiles ? "ChevronUp" : "FolderOpen"}
+                    hint={expandedFiles ? undefined : resources.slice(3).map((kind) => resourceSections[kind].title).join(", ")}
+                    onPress={() => setExpandedFiles(!expandedFiles)} />
+                ) : null}
+              </SettingsCard>
+            </SettingsSection>
+          ) : null}
           {view === "form" && !query && !selectedSection ? (
             effectiveTargetId === "cli" ? (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
@@ -557,13 +657,13 @@ export function ProviderSettingsEditor({
                 ))}
               </SettingsCard>
             </SettingsSection>
-          ) : sections.size === 0 ? (
+          ) : sections.size === 0 ? resources.length ? null : (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>No settings match “{searchQuery}”.</Text>
           ) : (
             Array.from(sections, ([section, nodes]) => {
               if (view === "form" && !query && selectedSection && selectedSection !== section) return null;
               const card = (
-                <SettingsCard key={section}>
+                <SettingsCard key={`${section}:${activeScopeState?.filePath}`}>
                   {nodes.map((node) => (
                     <SchemaNodeEditor
                       key={node.key}

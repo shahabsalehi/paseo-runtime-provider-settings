@@ -299,6 +299,66 @@ describe("ProviderSettingsEngine & OpenCode Driver", () => {
     }
   });
 
+  it("previews named Codex files between base and project, edits one profile and rejects stale or unsafe targets", async () => {
+    const env = await createIsolatedTestEnv();
+    const dir = join(env.homeDir, ".codex");
+    const global = join(dir, "config.toml");
+    const review = join(dir, "deep-review.config.toml");
+    const quick = join(dir, "quick.config.toml");
+    const project = join(env.workspaceA, ".codex/config.toml");
+    const base = `model = "base"\n[projects."${env.workspaceA}"]\ntrust_level = "trusted"\n[profiles.old]\nmodel = "legacy"\n`;
+    const original = '# custom review\nmodel = "review"\nmodel_reasoning_effort = "high"  # keep\n';
+    const other = 'model = "quick"\nmodel_reasoning_effort = "low"\n';
+    const projectText = 'model = "local"\n';
+    const request = { providerId: "codex", targetId: "runtime", profileName: "deep-review" };
+    const scope = "profile" as const;
+    try {
+      await mkdir(dir);
+      await mkdir(dirname(project));
+      await writeFile(global, base);
+      await writeFile(review, original);
+      await writeFile(quick, other);
+      await writeFile(project, projectText);
+      await symlink(global, join(dir, "redirect.config.toml"));
+      await writeFile(join(dir, "bad.name.config.toml"), "invalid");
+      for (const profileName of ["", "../escape", "/file", "a.b", "bad name", "x\\y", "x\n"]) {
+        await assert.rejects(env.engine.getConfigState({ ...request, profileName }));
+      }
+      await assert.rejects(env.engine.getConfigState({ ...request, profileName: "redirect" }), /regular/);
+      const state = getConfigStateRpc.output.parse(await env.engine.getConfigState(request));
+      assert.deepEqual(state.profiles, ["deep-review", "quick"]);
+      assert.equal(state.effectiveConfig.model, "review");
+      assert.equal(state.provenance.model?.sourceLabel, "deep-review.config.toml");
+      const workspace = { ...request, workspacePath: env.workspaceA };
+      for (const [profileName, effort] of [["quick", "low"], ["deep-review", "high"]]) {
+        const preview = await env.engine.getConfigState({ ...workspace, profileName });
+        assert.equal(preview.effectiveConfig.model, "local");
+        assert.equal(preview.effectiveConfig.model_reasoning_effort, effort);
+        assert.equal(preview.provenance.model?.sourceScope, "workspace");
+        assert.equal(preview.provenance.model_reasoning_effort?.sourceScope, "profile");
+        assert.equal(preview.scopes.find((s) => s.scope === scope)?.writable, false);
+      }
+      const version = state.scopes.find((file) => file.scope === scope)!.revision!;
+      const field = { ...request, scope, revision: version, jsonPath: ["model"] };
+      const after = await env.engine.updateSetting({ ...field, value: "edited" });
+      assert.equal(await readFile(review, "utf8"), original.replace('"review"', '"edited"'));
+      await assert.rejects(env.engine.deleteSetting(field), /changed on disk/);
+      const reset = await env.engine.deleteSetting({ ...field, revision: after.scopes.find((file) => file.scope === scope)?.revision });
+      assert.equal(reset.effectiveConfig.model, "base");
+      assert.match(await readFile(review, "utf8"), /model_reasoning_effort = "high"  # keep/);
+      const draft = { ...request, scope, profileName: "new_1" };
+      const raw = await env.engine.getRawText(draft);
+      assert.equal(raw.exists, false);
+      await assert.rejects(env.engine.saveRawText({ ...draft, revision: raw.revision, content: "model = [" }), /syntax/i);
+      await assert.rejects(env.engine.saveRawText({ ...draft, revision: raw.revision, content: '[projects.test]\ntrust_level = "trusted"' }), /project trust/);
+      const created = await env.engine.saveRawText({ ...draft, revision: raw.revision, content: 'model = "new"' });
+      assert.ok(created.profiles?.includes("new_1"));
+      assert.equal(await readFile(global, "utf8"), base);
+      assert.equal(await readFile(quick, "utf8"), other);
+      assert.equal(await readFile(project, "utf8"), projectText);
+    } finally { await env.cleanup(); }
+  });
+
   it("keeps Codex int64 exact and literal HTTP headers private through form reads and writes", async () => {
     const env = await createIsolatedTestEnv();
     const target = { providerId: "codex", targetId: "runtime", scope: "global" as const };
@@ -559,6 +619,53 @@ Authorization = "DEMO_AUTH"
     } finally {
       await env.cleanup();
     }
+  });
+
+  it("merges direct then hidden project files; raw, form and reset affect only the selected local file", async () => {
+    const env = await createIsolatedTestEnv();
+    try {
+      const root = env.workspaceA;
+      const child = join(root, "web");
+      const parent = join(root, "opencode.json");
+      const direct = join(child, "opencode.jsonc");
+      const hidden = join(root, ".opencode/opencode.json");
+      const local = join(child, ".opencode/opencode.jsonc");
+      await mkdir(dirname(local), { recursive: true });
+      await mkdir(dirname(hidden));
+      await writeFile(join(env.root, "opencode.json"), '{"default_agent":"outside"}');
+      await writeFile(parent, '{"model":"fixture/parent","snapshots":true,"plugins":["one"]}');
+      await writeFile(direct, '{"model":"fixture/child","update":"disable","plugins":["two"]}');
+      await writeFile(hidden, '{"model":"fixture/hidden","share":"manual","plugins":["three"]}');
+      await writeFile(local, '{"plugins":["four"]}');
+      const location = { providerId: "opencode", targetId: "runtime", workspacePath: child };
+      const target = { ...location, scope: "workspace" as const, filePath: direct };
+      const state = getConfigStateRpc.output.parse(await env.engine.getConfigState(location));
+      assert.deepEqual(state.scopes.filter((s) => s.exists).map((s) => s.filePath), [parent, direct, hidden, local]);
+      assert.deepEqual(state.effectiveConfig, { model: "fixture/hidden", snapshots: true, update: "disable", share: "manual", plugins: ["one", "two", "three", "four"] });
+      assert.equal(state.provenance.model?.sourceLabel, join("..", ".opencode/opencode.json"));
+      assert.equal(state.provenance.update?.sourceLabel, "opencode.jsonc");
+      const jsonPath = ["model"];
+      await assert.rejects(env.engine.updateSetting({ ...target, filePath: undefined, jsonPath, value: "fixture/x" }), /Choose a configuration file/);
+      await assert.rejects(env.engine.deleteSetting({ ...target, filePath: parent, jsonPath }), /not supported/);
+      await assert.rejects(env.engine.updateSetting({ ...target, scope: "project", filePath: parent, jsonPath, value: "fixture/x" }), /read-only/);
+      const before = await readFile(local, "utf8");
+      await env.engine.updateSetting(updateSettingRpc.input.parse({ ...target, jsonPath, value: "fixture/new" }));
+      assert.equal(JSON.parse(await readFile(direct, "utf8")).model, "fixture/new");
+      const raw = await env.engine.getRawText(target);
+      await assert.rejects(env.engine.saveRawText({ ...target, filePath: local, revision: raw.revision, content: "{}" }), /changed on disk/);
+      await env.engine.saveRawText(saveRawTextRpc.input.parse({ ...target, revision: raw.revision, content: '{"model":"fixture/raw"}' }));
+      assert.equal(JSON.parse(await readFile(direct, "utf8")).model, "fixture/raw");
+      await env.engine.deleteSetting({ ...target, jsonPath });
+      assert.equal(JSON.parse(await readFile(direct, "utf8")).model, undefined);
+      assert.equal(await readFile(local, "utf8"), before);
+      await writeFile(join(env.managedDir, "opencode.json"), '{"model":"fixture/policy"}');
+      const final = await env.engine.getConfigState(location);
+      assert.equal(final.effectiveConfig.model, "fixture/policy");
+      assert.equal(final.provenance.model?.lockedByManaged, true);
+      assert.deepEqual((await env.engine.getConfigState({ ...location, targetId: "cli" })).scopes.map((s) => s.scope), ["global"]);
+      await symlink(join(env.forbiddenDir, "missing"), join(root, "opencode.jsonc"));
+      await assert.rejects(env.engine.getConfigState(location), /inside the selected workspace/);
+    } finally { await env.cleanup(); }
   });
 
   it("respects existing opencode.json in a workspace instead of creating a competing opencode.jsonc", async () => {

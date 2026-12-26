@@ -3,6 +3,7 @@ import type { ConfigMergeRule } from "./drivers/types";
 
 export interface ScopedLayer {
   scope: ScopeKind;
+  label?: string;
   values: Record<string, unknown>;
 }
 
@@ -126,9 +127,10 @@ export function mergeScopedLayers(
   function applyObject(
     target: Record<string, unknown>,
     source: Record<string, unknown>,
-    scope: ScopeKind,
+    layer: ScopedLayer,
     prefix: JsonPathSegment[],
   ): void {
+    const { scope, label } = layer;
     for (const [key, rawVal] of Object.entries(source)) {
       if (key === "$schema" || key === "__proto__") {
         continue;
@@ -143,6 +145,7 @@ export function mergeScopedLayers(
       if (isPlainObject(rawVal) && isPlainObject(existingVal) && mode !== "replace") {
         provenance[pathKey] = {
           sourceScope: scope,
+          sourceLabel: label,
           overriddenScopes: prevProvenance
             ? Array.from(new Set([...prevProvenance.overriddenScopes, prevProvenance.sourceScope]))
             : [],
@@ -150,7 +153,7 @@ export function mergeScopedLayers(
           inheritedFrom: prevProvenance ? prevProvenance.sourceScope : null,
           lockedByManaged: scope === "managed" || Boolean(prevProvenance?.lockedByManaged),
         };
-        applyObject(existingVal, rawVal, scope, currentPath);
+        applyObject(existingVal, rawVal, layer, currentPath);
       } else if (isPlainObject(rawVal)) {
         if (mode === "replace" && isPlainObject(existingVal)) {
           const descendants = `${pathKey}/`;
@@ -162,6 +165,7 @@ export function mergeScopedLayers(
         target[key] = freshObj;
         provenance[pathKey] = {
           sourceScope: scope,
+          sourceLabel: label,
           overriddenScopes: prevProvenance
             ? Array.from(new Set([...prevProvenance.overriddenScopes, prevProvenance.sourceScope]))
             : [],
@@ -169,13 +173,17 @@ export function mergeScopedLayers(
           inheritedFrom: prevProvenance ? prevProvenance.sourceScope : null,
           lockedByManaged: scope === "managed" || Boolean(prevProvenance?.lockedByManaged),
         };
-        applyObject(freshObj, rawVal, scope, currentPath);
+        applyObject(freshObj, rawVal, layer, currentPath);
       } else {
         const previousSnapshot = prevProvenance ? deepClone(existingVal) : undefined;
         const next = deepClone(rawVal);
         const concatenates = prefix.length === 0 && concatenatedRootArrays?.includes(key);
+        let sourceLabel = label;
         const workspaceMode = Array.isArray(next) ? mergeRule?.(currentPath, "workspace", next) : undefined;
         if (Array.isArray(existingVal) && Array.isArray(next)) {
+          if ((concatenates || mode === "append" || mode === "prepend" || mode === "union") && label && prevProvenance?.sourceLabel) {
+            sourceLabel = mode === "prepend" ? `${label} → ${prevProvenance.sourceLabel}` : `${prevProvenance.sourceLabel} → ${label}`;
+          }
           target[key] = mode === "prepend" ? next.concat(existingVal)
             : mode === "append" || concatenates ? existingVal.concat(next)
             : mode === "union" ? Array.from(new Set(existingVal.concat(next)))
@@ -185,6 +193,7 @@ export function mergeScopedLayers(
         }
         provenance[pathKey] = {
           sourceScope: scope,
+          sourceLabel,
           overriddenScopes: prevProvenance
             ? Array.from(new Set([...prevProvenance.overriddenScopes, prevProvenance.sourceScope]))
             : [],
@@ -198,7 +207,7 @@ export function mergeScopedLayers(
   }
 
   for (const layer of layers) {
-    applyObject(effectiveConfig, layer.values, layer.scope, []);
+    applyObject(effectiveConfig, layer.values, layer, []);
   }
 
   mapConfigStrings(effectiveConfig, [], (text, path) => {

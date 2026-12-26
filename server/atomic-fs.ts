@@ -5,6 +5,24 @@ import { basename, dirname, join } from "node:path";
 
 export const CONFIG_CHANGED = "Configuration changed on disk. Your changes were not saved. Reload the file before editing again.";
 
+export function revisionOf(path: string, text: string | null) {
+  return createHash("sha256").update(path).update(text === null ? "\0missing" : "\0file\0").update(text ?? "").digest("hex");
+}
+
+const writes = new Map<string, Promise<void>>();
+
+export async function serializeWrite(path: string, write: () => Promise<void>) {
+  const result = (writes.get(path) ?? Promise.resolve()).then(write);
+  // A failed edit rejects its caller, but must not poison the next edit.
+  const tail = result.catch(() => {});
+  writes.set(path, tail);
+  try {
+    await result;
+  } finally {
+    if (writes.get(path) === tail) writes.delete(path);
+  }
+}
+
 function getDefaultBackupDir(env: NodeJS.ProcessEnv = process.env): string {
   const xdgCache = env.XDG_CACHE_HOME?.trim();
   const base = xdgCache && xdgCache.length > 0 ? xdgCache : join(homedir(), ".cache");

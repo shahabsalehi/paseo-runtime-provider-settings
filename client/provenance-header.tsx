@@ -63,6 +63,8 @@ export function FieldHeader({
       badgeLabel = "Workspace";
       badgeBg = theme.colors.accent + "22";
       badgeFg = theme.colors.accent;
+    } else if (provenance?.sourceScope === "profile") {
+      badgeLabel = "Profile";
     } else if (provenance?.sourceScope === "project") {
       badgeLabel = "Project";
     } else if (provenance?.sourceScope === "global") {
@@ -70,6 +72,8 @@ export function FieldHeader({
       badgeBg = theme.colors.statusSuccess + "22";
       badgeFg = theme.colors.statusSuccess;
     }
+  } else if (editingScope === "profile") {
+    badgeLabel = hasLocalValue ? "Profile override" : provenance?.sourceScope === "global" ? "Inherited from Global" : "Default";
   } else if (editingScope === "workspace" || editingScope === "workspace_local") {
     if (hasLocalValue) {
       badgeLabel = orderedDirectives ? "Workspace directives"
@@ -78,6 +82,7 @@ export function FieldHeader({
       badgeFg = theme.colors.accent;
     } else if (provenance && provenance.sourceScope !== "system") {
       badgeLabel = provenance.sourceScope === "global" ? "Inherited from Global"
+        : provenance.sourceScope === "profile" ? "Inherited from profile"
         : provenance.sourceScope === "project" ? "Inherited from project" : "Inherited from workspace settings";
       badgeBg = theme.colors.statusSuccess + "20";
       badgeFg = theme.colors.statusSuccess;
@@ -93,6 +98,7 @@ export function FieldHeader({
 
   const resetLabel = orderedDirectives
     ? "Clear this scope"
+    : editingScope === "profile" ? "Reset to base"
     : editingScope === "workspace" || editingScope === "workspace_local"
       ? provenance?.inheritedFrom && provenance.inheritedFrom !== "global" ? "Reset to inherited" : "Reset to Global"
       : "Reset to default";
@@ -184,6 +190,11 @@ export function FieldHeader({
         </Text>
       ) : null}
 
+      {provenance?.sourceLabel ? (
+        <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          {orderedDirectives ? "File order" : "Effective source"}: {provenance.sourceLabel}
+        </Text>
+      ) : null}
       {!orderedDirectives &&
       editingScope === "workspace" &&
       hasLocalValue &&

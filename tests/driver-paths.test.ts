@@ -43,7 +43,8 @@ it("resolves alternate global files and workspace YAML without treating config f
     assert.equal((await openScope()).find((s) => s.scope === "workspace")?.filePath, rootJson);
     const rootJsonc = join(workspace, "opencode.jsonc");
     await writeFile(rootJsonc, "{}");
-    assert.equal((await openScope()).find((s) => s.scope === "workspace")?.filePath, rootJsonc);
+    assert.deepEqual((await openScope()).filter((s) => s.scope === "workspace").map((s) => s.filePath),
+      [rootJson, rootJsonc, join(workspace, ".opencode/opencode.jsonc")]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

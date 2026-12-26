@@ -110,12 +110,12 @@ export function SchemaNodeEditor({
   const localVal = readAtPath(localRootValues, path);
   const effectiveVal = readAtPath(effectiveRootValues, path);
   const hasLocalValue = localVal !== undefined;
-  const isWorkspaceScope = editingScope === "workspace" || editingScope === "workspace_local";
+  const inherits = editingScope === "workspace" || editingScope === "workspace_local" || editingScope === "profile";
 
   // Editing a merged list must never write the inherited entries back to disk.
   const localOnly = orderedDirectives || provenance?.mergesWorkspaceList;
   const displayedVal = isEffectivePreview ? effectiveVal
-    : localOnly || hasLocalValue || !isWorkspaceScope ? localVal : effectiveVal;
+    : localOnly || hasLocalValue || !inherits ? localVal : effectiveVal;
 
   const locked = Boolean(provenance?.lockedByManaged);
   const disabled = isEffectivePreview || locked || isMutating;

@@ -6,7 +6,8 @@ export const MASKED_SECRET = "[Paseo: secret hidden]";
 export const ConfigFormatSchema = z.enum(["jsonc", "json", "yaml", "toml"]);
 export type ConfigFormat = z.infer<typeof ConfigFormatSchema>;
 
-export const ScopeKindSchema = z.enum(["system", "global", "project", "workspace", "workspace_local", "managed"]);
+export const ProfileNameSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, "Use letters, numbers, hyphens or underscores.");
+export const ScopeKindSchema = z.enum(["system", "global", "profile", "project", "workspace", "workspace_local", "managed"]);
 export type ScopeKind = z.infer<typeof ScopeKindSchema>;
 
 export const ScopeDescriptorSchema = z.object({
@@ -163,6 +164,7 @@ export type ValidationIssue = z.infer<typeof ValidationIssueSchema>;
 
 export const ScopeFileStateSchema = z.object({
   scope: ScopeKindSchema,
+  revision: z.string().optional(),
   label: z.string(),
   filePath: z.string(),
   exists: z.boolean(),
@@ -175,6 +177,7 @@ export type ScopeFileState = z.infer<typeof ScopeFileStateSchema>;
 
 export const ProvenanceEntrySchema = z.object({
   sourceScope: ScopeKindSchema,
+  sourceLabel: z.string().optional(),
   overriddenScopes: z.array(ScopeKindSchema),
   inheritedValue: z.unknown().optional(),
   inheritedFrom: ScopeKindSchema.nullable(),
@@ -193,6 +196,7 @@ export type RuntimeNotice = z.infer<typeof RuntimeNoticeSchema>;
 
 export const ConfigStateSchema = z.object({
   providerId: z.string(),
+  profiles: z.array(ProfileNameSchema).optional(),
   providerLabel: z.string(),
   target: TargetDescriptorSchema,
   workspacePath: z.string().nullable(),
@@ -264,23 +268,30 @@ export const getPaseoLaunchPolicyRpc = defineRpc({
   }),
 });
 
+const configLocation = {
+  providerId: z.string(),
+  targetId: z.string(),
+  workspacePath: z.string().optional(),
+  profileName: ProfileNameSchema.optional(),
+};
+
 export const getConfigStateRpc = defineRpc({
   name: "provider-settings.get-config-state",
-  input: z.object({
-    providerId: z.string(),
-    targetId: z.string(),
-    workspacePath: z.string().optional(),
-  }),
+  input: z.object(configLocation),
   output: ConfigStateSchema,
 });
+
+const fileLocator = {
+  ...configLocation,
+  scope: ScopeKindSchema,
+  filePath: z.string().optional(),
+  revision: z.string().optional(),
+};
 
 export const updateSettingRpc = defineRpc({
   name: "provider-settings.update-setting",
   input: z.object({
-    providerId: z.string(),
-    targetId: z.string(),
-    scope: ScopeKindSchema,
-    workspacePath: z.string().optional(),
+    ...fileLocator,
     jsonPath: JsonPathSchema,
     value: z.unknown(),
     createOnly: z.boolean().optional(),
@@ -291,10 +302,7 @@ export const updateSettingRpc = defineRpc({
 export const deleteSettingRpc = defineRpc({
   name: "provider-settings.delete-setting",
   input: z.object({
-    providerId: z.string(),
-    targetId: z.string(),
-    scope: ScopeKindSchema,
-    workspacePath: z.string().optional(),
+    ...fileLocator,
     jsonPath: JsonPathSchema,
   }),
   output: ConfigStateSchema,
@@ -302,23 +310,14 @@ export const deleteSettingRpc = defineRpc({
 
 export const getRawTextRpc = defineRpc({
   name: "provider-settings.get-raw-text",
-  input: z.object({
-    providerId: z.string(),
-    targetId: z.string(),
-    scope: ScopeKindSchema,
-    workspacePath: z.string().optional(),
-    filePath: z.string().optional(),
-  }),
+  input: z.object(fileLocator),
   output: RawTextStateSchema,
 });
 
 export const saveRawTextRpc = defineRpc({
   name: "provider-settings.save-raw-text",
   input: z.object({
-    providerId: z.string(),
-    targetId: z.string(),
-    scope: ScopeKindSchema,
-    workspacePath: z.string().optional(),
+    ...fileLocator,
     content: z.string(),
     revision: z.string().min(1),
   }),
@@ -328,9 +327,8 @@ export const saveRawTextRpc = defineRpc({
 export const refreshSchemasRpc = defineRpc({
   name: "provider-settings.refresh-schemas",
   input: z.object({
-    providerId: z.string(),
+    ...configLocation,
     targetId: z.string().optional(),
-    workspacePath: z.string().optional(),
   }),
   output: ConfigStateSchema,
 });

@@ -39,7 +39,7 @@ const { chromium, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwrig
 const screenshotDir = process.env.SCREENSHOT_DIR;
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const {spawn} = require('node:child_process');
+const {spawn,execFileSync} = require('node:child_process');
 const {createInterface} = require('node:readline');
 const base = 'http://127.0.0.1:6767';
 const workspace = process.env.DEMO_WORKSPACE;
@@ -74,6 +74,12 @@ async function nativeValue(cwd = workspace) {
   try {
     for (const [label, opts] of [['desktop',{viewport:{width:1440,height:900},deviceScaleFactor:2}], ['mobile',{...devices['Pixel 7'],viewport:{width:390,height:844},deviceScaleFactor:3}]]) {
       await fs.writeFile(global,fixture);
+      const review = `${process.env.CODEX_HOME}/review.config.toml`;
+      const quick = `${process.env.CODEX_HOME}/quick.config.toml`;
+      const reviewText = '# profile\nmodel = "gpt-5.1"\nmodel_reasoning_effort = "high"\n\n[mcp_servers.readback]\ncommand = "synthetic-not-run"\nenabled = false\n';
+      const quickText = 'model = "gpt-5"\nmodel_reasoning_effort = "low"\nhide_agent_reasoning = true\n';
+      await fs.writeFile(review, reviewText);
+      await fs.writeFile(quick, quickText);
       await fs.rm(project,{force:true});
       await fs.rm(`${workspace}/nested/.codex/config.toml`,{force:true});
       const context = await browser.newContext(opts);
@@ -102,6 +108,34 @@ async function nativeValue(cwd = workspace) {
         assert.ok(host, 'Expected a host-specific Settings page');
         await click(button('Configure global settings for Codex'));
         await visible(text('GLOBAL SCOPE'));
+        const selectProfile = async name => {
+          const picker = button(/^Profile preview:/).first();
+          await picker.focus();
+          assert.ok(await picker.evaluate(el=>document.activeElement===el));
+          if (label === 'desktop') await picker.press('Enter'); else await picker.tap();
+          await text(name).last().click();
+        };
+        await selectProfile('quick');
+        await search.fill('hide_agent_reasoning');
+        await visible(text('Effective source: quick.config.toml'));
+        assert.ok(await toggle.isChecked());
+        await selectProfile('review');
+        await visible(text('Inherited from Global'));
+        assert.equal(await toggle.isChecked(),false);
+        await click(toggle);
+        await visible(text('Effective source: review.config.toml'));
+        assert.match(await fs.readFile(review,'utf8'),/hide_agent_reasoning = true/);
+        const servers = JSON.parse(execFileSync('codex',['--profile','review','mcp','list','--json'],{encoding:'utf8',cwd:workspace,timeout:15000}));
+        assert.ok(servers.some(item=>item.name==='readback' && !item.enabled));
+        await click(button(/^Reset to base for .*reasoning/i));
+        await visible(text('Inherited from Global'));
+        assert.doesNotMatch(await fs.readFile(review,'utf8'),/hide_agent_reasoning/);
+        assert.match(await fs.readFile(review,'utf8'),/# profile/);
+        assert.equal(await fs.readFile(quick,'utf8'),quickText);
+        assert.equal(await fs.readFile(global,'utf8'),fixture);
+        if (screenshotDir) await page.screenshot({path:`${screenshotDir}/profile-${label}.png`});
+        await selectProfile('Base settings');
+        await visible(button('Profile preview: Base settings'));
         await search.fill('hide_agent_reasoning');
         await click(toggle);
         await visible(text('Saved. Start a new Codex session to apply these settings.'));

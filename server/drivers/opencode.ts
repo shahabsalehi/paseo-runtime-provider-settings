@@ -1,8 +1,9 @@
-import { lstat, readdir } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import type { RuntimeNotice, TargetDescriptor } from "../../shared/contracts";
 import { fileExists } from "../atomic-fs";
+import { openCodeAgents } from "../resources/agents";
 import { JsoncCodec } from "../codecs/jsonc";
 import type { FormatCodec } from "../codecs/types";
 import opencodeCliSchema from "../schemas/opencode-cli.schema.json" with { type: "json" };
@@ -12,7 +13,7 @@ import type {
   ProviderConfigDriver,
   ResolvedScopeFile,
 } from "./types";
-import { resolveWithAncestors, resolveWorkspaceConfigPath } from "./workspace-files";
+import { projectDirectories, resolveWithAncestors, resolveWorkspaceConfigPath } from "./workspace-files";
 
 export const OPENCODE_CONFIG_SCHEMA_URL = "https://opencode.ai/config.json";
 export const OPENCODE_CLI_SCHEMA_URL = "https://opencode.ai/v2/cli.json";
@@ -153,18 +154,6 @@ export class OpenCodeConfigDriver implements ProviderConfigDriver {
     return ["/etc/opencode/opencode.jsonc", "/etc/opencode/opencode.json"];
   }
 
-  private async pickFirstExisting(
-    candidates: readonly string[],
-    defaultPath: string,
-  ): Promise<{ filePath: string; exists: boolean }> {
-    for (const candidate of candidates) {
-      if (await fileExists(candidate)) {
-        return { filePath: candidate, exists: true };
-      }
-    }
-    return { filePath: defaultPath, exists: false };
-  }
-
   private async pickGlobalPath(candidates: readonly string[], defaultPath: string) {
     for (const candidate of candidates) {
       const exists = await fileExists(candidate);
@@ -180,6 +169,7 @@ export class OpenCodeConfigDriver implements ProviderConfigDriver {
   async resolveScopeFiles(input: {
     targetId: string;
     workspacePath?: string | null;
+    projectRootPath?: string | null;
   }): Promise<ResolvedScopeFile[]> {
     const globalDir = this.getGlobalConfigDir();
 
@@ -197,107 +187,61 @@ export class OpenCodeConfigDriver implements ProviderConfigDriver {
       ];
     }
 
-    const globalCandidates = [
-      join(globalDir, "opencode.jsonc"),
-      join(globalDir, "opencode.json"),
-    ];
-    const resolvedGlobal = await this.pickGlobalPath(
-      globalCandidates,
-      join(globalDir, "opencode.jsonc"),
-    );
-
-    const out: ResolvedScopeFile[] = [
-      {
-        scope: "global",
-        label: "Global Defaults",
-        filePath: resolvedGlobal.filePath,
-        exists: resolvedGlobal.exists,
-        writable: true,
-      },
-    ];
-
-    if (input.workspacePath) {
-      const wsRoot = input.workspacePath;
-      const wsDotDir = await resolveWorkspaceConfigPath(wsRoot, join(wsRoot, ".opencode"));
-      const wsCandidates = await Promise.all([
-        resolveWorkspaceConfigPath(wsRoot, join(wsRoot, "opencode.jsonc")),
-        resolveWorkspaceConfigPath(wsRoot, join(wsRoot, "opencode.json")),
-        resolveWorkspaceConfigPath(wsRoot, join(wsDotDir, "opencode.jsonc")),
-        resolveWorkspaceConfigPath(wsRoot, join(wsDotDir, "opencode.json")),
-      ]);
-      const resolvedWs = await this.pickFirstExisting(
-        wsCandidates,
-        wsCandidates[0]!,
-      );
-      out.push({
-        scope: "workspace",
-        label: "Workspace Overrides",
-        filePath: resolvedWs.filePath,
-        exists: resolvedWs.exists,
-        writable: true,
+    const names = ["opencode.json", "opencode.jsonc"];
+    const out: ResolvedScopeFile[] = [];
+    for (const name of names) {
+      const candidate = join(globalDir, name);
+      const entry = await lstat(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
       });
+      if (!entry?.isFile() && !entry?.isSymbolicLink()) continue;
+      const filePath = await resolveWithAncestors(candidate);
+      if (!out.some((file) => file.filePath === filePath)) {
+        out.push({ scope: "global", label: `Global · ${name}`, filePath, exists: await fileExists(filePath), writable: true });
+      }
+    }
+    if (!out.length) {
+      out.push({ scope: "global", label: "Global · opencode.jsonc", filePath: await resolveWithAncestors(this.getGlobalPrimaryPath()), exists: false, writable: true });
     }
 
-    const managedCandidates = this.getManagedCandidatePaths();
-    const resolvedManaged = await this.pickFirstExisting(
-      managedCandidates,
-      managedCandidates[1] ?? managedCandidates[0]!,
-    );
-    out.push({
-      scope: "managed",
-      label: "Managed Policy",
-      filePath: resolvedManaged.filePath,
-      exists: resolvedManaged.exists,
-      writable: false,
-    });
+    if (input.workspacePath) {
+      const workspace = input.workspacePath;
+      const dirs = projectDirectories(workspace, input.projectRootPath ?? workspace);
+      // OpenCode processes ALL direct files before even the farthest .opencode file.
+      const candidates = await Promise.all(["", ".opencode"].flatMap((subdir) =>
+        dirs.flatMap((dir) => names.map(async (name): Promise<ResolvedScopeFile> => {
+          const candidate = join(dir, subdir, name);
+          const filePath = await resolveWorkspaceConfigPath(dir, candidate);
+          if (filePath !== candidate) throw new Error("OpenCode project settings must be regular files, not redirected paths.");
+          const local = dir === workspace;
+          return {
+            scope: local ? "workspace" : "project",
+            label: relative(workspace, candidate),
+            filePath,
+            exists: await fileExists(filePath),
+            writable: local,
+          };
+        })),
+      ));
+      const hasLocal = candidates.some((file) => file.exists && file.writable);
+      for (const file of candidates) {
+        if (!file.exists && (hasLocal || file.label !== "opencode.jsonc")) continue;
+        if (!out.some((prev) => prev.filePath === file.filePath)) out.push(file);
+      }
+    }
 
+    for (const filePath of this.getManagedCandidatePaths().reverse()) {
+      if (await fileExists(filePath)) {
+        out.push({ scope: "managed", label: `Managed · ${basename(filePath)}`, filePath, exists: true, writable: false });
+      }
+    }
     return out;
   }
 
-  async discoverMarkdownAgents(input: {
-    workspacePath?: string | null;
+  discoverMarkdownAgents(input: {
+    workspacePath?: string | null; projectRootPath?: string | null;
   }): Promise<DiscoveredMarkdownAgent[]> {
-    const discovered: DiscoveredMarkdownAgent[] = [];
-    const dirs: Array<{ scope: "global" | "workspace"; dir: string }> = [
-      { scope: "global", dir: join(this.getGlobalConfigDir(), "agents") },
-    ];
-    if (input.workspacePath) {
-      try {
-        const wsAgentsDir = await resolveWorkspaceConfigPath(
-          input.workspacePath,
-          join(input.workspacePath, ".opencode", "agents"),
-        );
-        dirs.push({ scope: "workspace", dir: wsAgentsDir });
-      } catch {
-        // Ignore symlinked agent directories escaping the workspace
-      }
-    }
-
-    for (const entry of dirs) {
-      try {
-        const files = await readdir(entry.dir);
-        for (const f of files.sort()) {
-          if (f.endsWith(".md")) {
-            const fullPath = join(entry.dir, f);
-            if (entry.scope === "workspace" && input.workspacePath) {
-              try {
-                await resolveWorkspaceConfigPath(input.workspacePath, fullPath);
-              } catch {
-                continue;
-              }
-            }
-            discovered.push({
-              name: f.slice(0, -3),
-              scope: entry.scope,
-              filePath: fullPath,
-            });
-          }
-        }
-      } catch {
-        // Directory doesn't exist
-      }
-    }
-    return discovered;
+    return openCodeAgents(this.getGlobalConfigDir(), input.workspacePath, input.projectRootPath);
   }
 
   async collectRuntimeNotices(input: { targetId: string }): Promise<RuntimeNotice[]> {

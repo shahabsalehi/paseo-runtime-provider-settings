@@ -19,6 +19,8 @@ import { OpenCodeConfigDriver } from "./server/drivers/opencode";
 import { ProviderSettingsEngine } from "./server/engine";
 import { SchemaCacheService } from "./server/schema-cache";
 import { WorkspaceGuard } from "./server/workspace-guard";
+import { ResourceService } from "./server/resources/service";
+import { listResourcesRpc, openResourceRpc, previewResourceRpc, saveResourceRpc } from "./shared/resources";
 
 export default function contribute(server: PluginServerContext) {
   const catalog = new ProviderCatalogService([
@@ -36,6 +38,11 @@ export default function contribute(server: PluginServerContext) {
     workspaceGuard,
   });
 
+  const resources = new ResourceService({ catalog, workspaceGuard });
+  server.handle(listResourcesRpc, (input, context) => resources.list(input, context));
+  server.handle(openResourceRpc, (input, context) => resources.open(input, context));
+  server.handle(previewResourceRpc, (input, context) => resources.preview(input, context));
+  server.handle(saveResourceRpc, (input, context) => resources.save(input, context));
   server.handle(listRuntimeActionsRpc, async (_input, context) =>
     (await catalog.discover(context)).map(({ driver }) => ({ id: driver.id, label: driver.label })),
   );
@@ -58,9 +65,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(refreshSchemasRpc, (input, context) =>
     engine.getConfigState(
       {
-        providerId: input.providerId,
+        ...input,
         targetId: input.targetId ?? "runtime",
-        workspacePath: input.workspacePath,
         forceSchemaRefresh: true,
       },
       context,

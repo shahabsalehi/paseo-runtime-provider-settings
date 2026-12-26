@@ -4,7 +4,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "keywords": [
     "paseo",
     "paseo-plugin",
@@ -45,6 +45,7 @@
     "@decimalturn/toml-patch": "3.3.6",
     "ajv": "^8.20.0",
     "jsonc-parser": "^3.3.1",
+    "saxes": "6.0.0",
     "yaml": "2.9.1"
   }
 }

@@ -34,6 +34,37 @@ EXPECTED
 export DEMO_PLUGIN=$scratch/example DEMO_WORKSPACE=$scratch/workspace DEMO_ROOT=$root
 printf '{\n  // retain this fixture comment\n  "plugins": [],\n  "snapshots": true,\n  "update": "disable",\n  "providers": {"fixture": {"models": {"demo": {}}}},\n}\n' > "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
 git -C "$scratch/workspace" init -q
+mkdir -p "$scratch/workspace/.opencode" "$scratch/layers/web" "$scratch/layers/.opencode"
+printf '{}\n' > "$scratch/workspace/opencode.jsonc"
+printf '{"share":"disabled"}\n' > "$scratch/workspace/.opencode/opencode.json"
+printf '{"model":"fixture/parent","snapshots":true}\n' > "$scratch/layers/opencode.json"
+printf '{"model":"fixture/child","update":"disable"}\n' > "$scratch/layers/web/opencode.jsonc"
+printf '{"model":"fixture/hidden","share":"manual"}\n' > "$scratch/layers/.opencode/opencode.json"
+(cd "$scratch/layers/web" && opencode api GET "/api/config?location%5Bdirectory%5D=$PWD" --standalone) > "$scratch/native.json"
+node --import ./tests/register-ts.mjs --input-type=module - "$scratch" <<'JS'
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { OpenCodeConfigDriver } from './server/drivers/opencode.ts';
+import { ProviderCatalogService } from './server/drivers/catalog.ts';
+import { ProviderSettingsEngine } from './server/engine.ts';
+import { SchemaCacheService } from './server/schema-cache.ts';
+import { WorkspaceGuard } from './server/workspace-guard.ts';
+const scratch = process.argv[2], root = `${scratch}/layers`;
+const documents = JSON.parse(await readFile(`${scratch}/native.json`, 'utf8'))
+  .filter(entry => entry.type === 'document' && entry.path?.startsWith(`${root}/`));
+const engine = new ProviderSettingsEngine({
+  catalog: new ProviderCatalogService([new OpenCodeConfigDriver()]),
+  workspaceGuard: new WorkspaceGuard({staticAllowedRoots:[root]}),
+  schemaCache: new SchemaCacheService({cacheDir:`${scratch}/schema`,enableNetworkFetch:false}),
+});
+const state = await engine.getConfigState({providerId:'opencode',targetId:'runtime',workspacePath:`${root}/web`});
+assert.deepEqual(documents.map(entry=>entry.path), state.scopes.filter(f=>f.scope==='project'||f.scope==='workspace').map(f=>f.filePath));
+const native = Object.assign({}, ...documents.map(d=>d.info));
+assert.equal(native.model.model,'hidden');
+assert.equal(state.effectiveConfig.model,`${native.model.providerID}/${native.model.model}`);
+for(const key of ['share','update','snapshots']) assert.equal(state.effectiveConfig[key],native[key]);
+console.log('OpenCode /api/config and plugin agree on all three documents and four settings');
+JS
 paseo daemon run > "$scratch/paseo.log" 2>&1 &
 pid=$!
 for attempt in $(seq 1 32); do
@@ -393,6 +424,16 @@ async function verifyPluginActivation() {
         await visible(text('GLOBAL SCOPE'));
         await click(button('Back to workspace settings'));
         await visible(scopeBar.getByRole('heading',{name:'Synthetic settings workspace'}));
+        stage = 'Select one of two local config files';
+        const hidden = `${workspace}/.opencode/opencode.json`;
+        const untouched = await fs.readFile(hidden,'utf8');
+        await pick(/^Save changes to: \.opencode\/opencode\.json$/i,'opencode.jsonc',label==='desktop');
+        await click(button('Settings options'));
+        await visible(text('File order · later settings win'));
+        await visible(text('2. opencode.jsonc'));
+        await visible(text('3. .opencode/opencode.json'));
+        if (screenshotDir) await page.screenshot({path:`${screenshotDir}/layers-${label}.png`,animations:'disabled'});
+        await click(button('Back to settings'));
         await search.fill('snapshot');
         await visible(text('Inherited from Global'));
         const toggle = page.getByRole('switch',{name:'Snapshots',exact:true});
@@ -400,6 +441,8 @@ async function verifyPluginActivation() {
         await click(toggle);
         await visible(text('Workspace Override'));
         assert.equal(JSON.parse(await fs.readFile(local,'utf8')).snapshots,false);
+        await visible(text('Effective source: opencode.jsonc'));
+        assert.equal(await fs.readFile(hidden,'utf8'),untouched);
         assert.equal(await fs.readFile(file,'utf8'),global);
         await assert.rejects(fs.stat(other),{code:'ENOENT'});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));

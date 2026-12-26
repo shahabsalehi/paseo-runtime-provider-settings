@@ -37,18 +37,22 @@ export interface ProviderConfigDriver {
   getBundledSchema(targetId: string, refresh?: boolean): Record<string, unknown> | Promise<Record<string, unknown>>;
   getConcatenatedRootArrays?(targetId: string): readonly string[] | undefined;
   getMergeRule?(targetId: string): ConfigMergeRule | undefined;
-  validateWrite?(data: Record<string, unknown>, path?: readonly JsonPathSegment[]): void;
+  validateWrite?(data: Record<string, unknown>, path: readonly JsonPathSegment[] | undefined, scope: ScopeKind): void;
+  listProfiles?(): Promise<string[]>;
   getGlobalPrimaryPath(): string;
+  getManagedDirectory?(): string | undefined;
   getWorkspaceConfigHint(): string;
 
   resolveScopeFiles(input: {
     targetId: string;
+    profileName?: string;
     workspacePath?: string | null;
     projectRootPath?: string | null;
   }): Promise<ResolvedScopeFile[]>;
 
   discoverMarkdownAgents?(input: {
     workspacePath?: string | null;
+    projectRootPath?: string | null;
   }): Promise<DiscoveredMarkdownAgent[]>;
 
   collectRuntimeNotices?(input: {

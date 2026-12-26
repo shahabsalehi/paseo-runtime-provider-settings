@@ -1440,7 +1440,7 @@ export function AgentsMapWidget({
             Markdown Agents Discovered ({markdownAgents.length})
           </Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-            OpenCode merges these .md agent definitions with JSONC overrides matching the same name:
+            Edit prompts in Customizations → Custom agents. OpenCode merges these files with matching JSONC overrides:
           </Text>
           {markdownAgents.map((md) => (
             <Text key={md.filePath} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>

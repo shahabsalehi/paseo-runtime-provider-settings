@@ -32,7 +32,7 @@ describe("Paseo cross-platform client bundle boundaries", () => {
       { regex: /from\s+["'](fs|path|os|crypto|child_process)["']/, reason: "Bare Node.js module import" },
       { regex: /from\s+["']@getpaseo\/plugin\/server/, reason: "Server SDK import in client/shared bundle" },
       { regex: /from\s+["']@getpaseo\/plugin\/client\/host/, reason: "Private host import" },
-      { regex: /from\s+["'](jsonc-parser|ajv|yaml|@decimalturn\/toml-patch|lucide-react-native)/, reason: "Disallowed external runtime dependency in client bundle" },
+      { regex: /from\s+["'](jsonc-parser|ajv|yaml|saxes|@decimalturn\/toml-patch|lucide-react-native)/, reason: "Disallowed external runtime dependency in client bundle" },
       { regex: /\b(window|document|localStorage|sessionStorage)\./, reason: "DOM global usage breaks React Native iOS/Android" },
       { regex: /<(div|span|button|input|select|textarea|form|p|h1|h2|h3)\b/, reason: "HTML element tag breaks React Native" },
       { regex: /\bclassName=/, reason: "Web className attribute in React Native" },

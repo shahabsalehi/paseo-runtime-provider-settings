@@ -99,7 +99,7 @@ export class ProviderCatalogService {
     const installed = await this.discover(context);
     return Promise.all(installed.map(async ({ driver, binPath, paseoProviderIds }) => {
       const global = (await driver.resolveScopeFiles({ targetId: driver.targets[0]!.id }))
-        .find((file) => file.scope === "global");
+        .findLast((file) => file.scope === "global");
       return {
         id: driver.id,
         label: driver.label,

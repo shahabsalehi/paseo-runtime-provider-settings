@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { relative } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -10,10 +9,10 @@ import type {
   ScopeKind,
   TargetDescriptor,
 } from "../shared/contracts";
-import { atomicWriteText, CONFIG_CHANGED, readConfigText } from "./atomic-fs";
+import { atomicWriteText, CONFIG_CHANGED, readConfigText, revisionOf, serializeWrite } from "./atomic-fs";
 import type { FormatCodec } from "./codecs/types";
 import type { ProviderCatalogService } from "./drivers/catalog";
-import type { ProviderConfigDriver } from "./drivers/types";
+import type { ProviderConfigDriver, ResolvedScopeFile } from "./drivers/types";
 import { resolveWithAncestors } from "./drivers/workspace-files";
 import { mergeScopedLayers, readOwnConfigPath, redactConfigSecrets, restoreMaskedSecrets } from "./provenance";
 import type { SchemaCacheService } from "./schema-cache";
@@ -21,30 +20,14 @@ import { normalizeSchemaToUiNodes } from "./schema-normalizer";
 import { SchemaValidator } from "./schema-validator";
 import type { AllowedWorkspaceResolver } from "./workspace-guard";
 
-function revisionOf(path: string, text: string | null) {
-  return createHash("sha256").update(path).update(text === null ? "\0missing" : "\0file\0").update(text ?? "").digest("hex");
-}
-
-const writes = new Map<string, Promise<void>>();
-
-async function serializeWrite(path: string, write: () => Promise<void>) {
-  const result = (writes.get(path) ?? Promise.resolve()).then(write);
-  // A failed edit rejects its caller, but must not poison the next edit.
-  const tail = result.catch(() => {});
-  writes.set(path, tail);
-  try {
-    await result;
-  } finally {
-    if (writes.get(path) === tail) writes.delete(path);
-  }
-}
-
 async function resolveScopeFiles(
   driver: ProviderConfigDriver,
   targetId: string,
   workspace: { workspacePath: string; projectRootPath: string } | null,
+  profileName?: string,
 ) {
-  const files = await driver.resolveScopeFiles({ targetId, ...workspace });
+  if (profileName !== undefined && !driver.listProfiles) throw new Error("This runtime does not support named profiles.");
+  const files = await driver.resolveScopeFiles({ targetId, ...workspace, profileName });
   if (!workspace) return files.map((file) => ({ ...file, shared: false }));
   const paths = await Promise.all(files.map((file) => resolveWithAncestors(file.filePath)));
   return files.map((file, i) => ({
@@ -55,6 +38,29 @@ async function resolveScopeFiles(
 }
 
 const SHARED_SCOPE_ERROR = "This workspace scope shares a file with another scope. Choose a separate scope to edit it.";
+
+type FileLocator = {
+  providerId: string;
+  targetId: string;
+  scope: ScopeKind;
+  profileName?: string;
+  revision?: string;
+  workspacePath?: string;
+  filePath?: string;
+};
+
+function selectScopeFile(files: (ResolvedScopeFile & { shared: boolean })[], input: FileLocator) {
+  const candidates = files.filter((file) => file.scope === input.scope);
+  if (input.filePath !== undefined) {
+    const selected = candidates.find((file) => file.filePath === input.filePath);
+    if (!selected) throw new Error(`Scope "${input.scope}" is not supported for that file. Reload and select a file again.`);
+    return selected;
+  }
+  if (candidates.length > 1 && candidates.some((file) => file.writable)) {
+    throw new Error("Choose a configuration file before editing this scope.");
+  }
+  return candidates.find((file) => file.exists) ?? candidates[0];
+}
 
 export class ProviderSettingsEngine {
   private readonly catalog: ProviderCatalogService;
@@ -108,6 +114,7 @@ export class ProviderSettingsEngine {
       targetId: string;
       workspacePath?: string;
       forceSchemaRefresh?: boolean;
+      profileName?: string;
     },
     context?: PluginHandlerContext,
   ): Promise<ConfigState> {
@@ -128,7 +135,10 @@ export class ProviderSettingsEngine {
     });
 
     const codec = driver.getCodec(target.id);
-    const resolvedFiles = await resolveScopeFiles(driver, target.id, workspace);
+    const [resolvedFiles, profiles] = await Promise.all([
+      resolveScopeFiles(driver, target.id, workspace, input.profileName),
+      driver.listProfiles?.(),
+    ]);
 
     const scopeStates: ScopeFileState[] = [];
     for (const file of resolvedFiles) {
@@ -138,6 +148,7 @@ export class ProviderSettingsEngine {
           label: file.label,
           filePath: file.filePath,
           exists: file.exists,
+          revision: file.scope === "profile" ? revisionOf(file.filePath, null) : undefined,
           writable: file.writable && !file.shared,
           parseErrors: [],
           validationErrors: [],
@@ -181,6 +192,7 @@ export class ProviderSettingsEngine {
         label: file.label,
         filePath: file.filePath,
         exists: true,
+        revision: file.scope === "profile" ? revisionOf(file.filePath, rawText) : undefined,
         writable: file.writable,
         parseErrors: parsed.errors,
         validationErrors,
@@ -209,13 +221,14 @@ export class ProviderSettingsEngine {
           })
         : Promise.resolve([]),
       driver.discoverMarkdownAgents
-        ? driver.discoverMarkdownAgents({ workspacePath: verifiedWorkspacePath })
+        ? driver.discoverMarkdownAgents({ workspacePath: verifiedWorkspacePath, projectRootPath: workspace?.projectRootPath })
         : Promise.resolve([]),
     ]);
 
     return {
       providerId: driver.id,
       providerLabel: driver.label,
+      profiles,
       target,
       workspacePath: verifiedWorkspacePath,
       schemaSource: loadedSchema.source,
@@ -233,11 +246,7 @@ export class ProviderSettingsEngine {
   }
 
   async updateSetting(
-    input: {
-      providerId: string;
-      targetId: string;
-      scope: ScopeKind;
-      workspacePath?: string;
+    input: FileLocator & {
       jsonPath: readonly JsonPathSegment[];
       value: unknown;
       createOnly?: boolean;
@@ -265,11 +274,7 @@ export class ProviderSettingsEngine {
   }
 
   async deleteSetting(
-    input: {
-      providerId: string;
-      targetId: string;
-      scope: ScopeKind;
-      workspacePath?: string;
+    input: FileLocator & {
       jsonPath: readonly JsonPathSegment[];
     },
     context?: PluginHandlerContext,
@@ -285,13 +290,7 @@ export class ProviderSettingsEngine {
   }
 
   async getRawText(
-    input: {
-      providerId: string;
-      targetId: string;
-      scope: ScopeKind;
-      workspacePath?: string;
-      filePath?: string;
-    },
+    input: FileLocator,
     context?: PluginHandlerContext,
   ): Promise<RawTextState> {
     const driver = this.catalog.getDriver(input.providerId);
@@ -306,11 +305,8 @@ export class ProviderSettingsEngine {
     }
 
     // A selector may only choose among files the driver resolved for this scope.
-    const files = await resolveScopeFiles(driver, target.id, workspace);
-    const candidates = files.filter((f) => f.scope === input.scope);
-    const targetFile = input.filePath === undefined
-      ? candidates.find((f) => f.exists) ?? candidates[0]
-      : candidates.find((f) => f.filePath === input.filePath);
+    const files = await resolveScopeFiles(driver, target.id, workspace, input.profileName);
+    const targetFile = selectScopeFile(files, input);
     if (!targetFile) {
       throw new Error(`Scope "${input.scope}" is not supported for target "${target.id}".`);
     }
@@ -339,11 +335,7 @@ export class ProviderSettingsEngine {
   }
 
   async saveRawText(
-    input: {
-      providerId: string;
-      targetId: string;
-      scope: ScopeKind;
-      workspacePath?: string;
+    input: FileLocator & {
       content: string;
       revision: string;
     },
@@ -357,12 +349,7 @@ export class ProviderSettingsEngine {
   }
 
   private async mutateScopeDocument(
-    locator: {
-      providerId: string;
-      targetId: string;
-      scope: ScopeKind;
-      workspacePath?: string;
-    } & ({ jsonPath: readonly JsonPathSegment[] } | { revision: string }),
+    locator: FileLocator & ({ jsonPath: readonly JsonPathSegment[] } | { revision: string }),
     produceNextText: (
       codec: FormatCodec,
       existingText: string,
@@ -382,8 +369,8 @@ export class ProviderSettingsEngine {
       throw new Error("workspacePath is required when modifying workspace settings.");
     }
 
-    const files = await resolveScopeFiles(driver, target.id, workspace);
-    const scopeFile = files.find((f) => f.scope === locator.scope);
+    const files = await resolveScopeFiles(driver, target.id, workspace, locator.profileName);
+    const scopeFile = selectScopeFile(files, locator);
     if (!scopeFile) {
       throw new Error(`Scope "${locator.scope}" is not available for target "${target.id}".`);
     }
@@ -401,7 +388,7 @@ export class ProviderSettingsEngine {
       if (await resolveWithAncestors(path) !== path) throw new Error(CONFIG_CHANGED);
       const previous = await readConfigText(path);
       const structured = "jsonPath" in locator;
-      if (!structured && locator.revision !== revisionOf(scopeFile.filePath, previous)) {
+      if ((!structured || locator.scope === "profile") && locator.revision !== revisionOf(scopeFile.filePath, previous)) {
         throw new Error(CONFIG_CHANGED);
       }
       const existing = structured && previous !== null ? codec.parse(previous) : undefined;
@@ -425,7 +412,7 @@ export class ProviderSettingsEngine {
         const formatted = issues.slice(0, 4).map((i) => `${i.path}: ${i.message}`).join("; ");
         throw new Error(`Schema validation failed — ${formatted}`);
       }
-      driver.validateWrite?.(parsed.data, structured ? locator.jsonPath : undefined);
+      driver.validateWrite?.(parsed.data, structured ? locator.jsonPath : undefined, locator.scope);
       if (nextText !== previous) {
         await atomicWriteText(path, nextText, {
           previous,

@@ -8,6 +8,17 @@ function assertInsideWorkspace(canonicalWorkspace: string, resolvedPath: string)
   }
 }
 
+/** Both paths are canonical directories supplied by WorkspaceGuard, never RPC paths. */
+export function projectDirectories(workspace: string, root = workspace): string[] {
+  assertInsideWorkspace(root, workspace);
+  const directories = [workspace];
+  for (let dir = workspace; relative(root, dir) !== "";) {
+    dir = dirname(dir);
+    directories.push(dir);
+  }
+  return directories.reverse();
+}
+
 export async function resolveWithAncestors(target: string, seen = new Set<string>()): Promise<string> {
   if (seen.has(target)) throw new Error("Circular config symlink.");
   seen.add(target);

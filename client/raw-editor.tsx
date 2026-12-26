@@ -73,6 +73,7 @@ export function RawEditorView({
             <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13 }}>
               {scope === "workspace_local" ? "Private Workspace File"
                 : scope === "workspace" ? "Workspace File"
+                : scope === "profile" ? "Codex profile"
                 : scope === "managed" ? "Managed Policy File" : "Global File"}
             </Text>
           </View>
