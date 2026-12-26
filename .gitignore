@@ -1,0 +1,42 @@
+# Node.js and TypeScript
+node_modules/
+*.tsbuildinfo
+npm-debug.log*
+
+# Local credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Host and workspace configuration
+/.paseo/
+/paseo.json
+/.agents/
+/.claude/
+/.codex/
+/.gemini/
+/.omp/
+/.opencode/
+/opencode.json
+/opencode.jsonc
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/PROJECT.md
+/PROGRESS.md
+/DECISIONS.md
+/WORKFLOW.md
+
+# Local test output
+/coverage/
+/output/
+/test-results/
+/playwright-report/
+/screenshots/
+*.log
+.DS_Store

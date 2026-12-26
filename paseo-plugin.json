@@ -1,0 +1,15 @@
+{
+  "id": "provider-settings",
+  "name": "Runtime Provider Settings",
+  "description": "Edit global defaults and workspace overrides for the coding runtimes detected on this host.",
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]],
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/desktop-workspace-modal.png",
+    "assets/mobile-categories.png",
+    "assets/mobile-override.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.22.1"
+  }
+}
