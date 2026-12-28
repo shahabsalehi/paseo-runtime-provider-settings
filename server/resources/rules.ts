@@ -38,9 +38,29 @@ function triggers(meta: Record<string, unknown>) {
   return ["condition", "ttsr_trigger", "astCondition", "ast-condition", "question"].some((key) => Object.hasOwn(meta, key));
 }
 
-function classify(file: ResourceFile, meta: Record<string, unknown>, omp: boolean, sticky: boolean, example?: string) {
-  const globs = patterns(meta[omp ? "globs" : "paths"]);
+function classify(file: ResourceFile, meta: Record<string, unknown>, omp: boolean, sticky: boolean, example?: string, antigravity = false) {
+  const globs = patterns(omp || antigravity ? meta.globs ?? (antigravity ? meta.glob : undefined) : meta.paths);
   const match = pathResult(globs, example);
+  if (antigravity) {
+    const trigger = meta.trigger;
+    if (!["always_on", "model_decision", "glob", "manual"].includes(String(trigger))) throw new Error("Invalid Antigravity rule trigger.");
+    if (trigger === "glob") {
+      if (!globs.length) throw new Error("Antigravity glob rules need file patterns.");
+      file.status = "conditional";
+      file.reason += ` · ${match}. Activates on matching files.`;
+    } else if (trigger === "always_on") {
+      file.status = "included";
+      file.reason += " · Always included, regardless of path.";
+    } else if (trigger === "model_decision") {
+      if (typeof meta.description !== "string" || !meta.description.trim()) throw new Error("Antigravity model_decision rules need a description.");
+      file.status = "conditional";
+      file.reason += " · The agent decides whether the description matches the task.";
+    } else {
+      file.status = "conditional";
+      file.reason += " · Manual rule; Antigravity CLI does not support @-mentioning manual rules.";
+    }
+    return;
+  }
   if (!omp) {
     file.status = globs.length ? "conditional" : "included";
     file.reason += globs.length ? ` · ${match}. Loads on matching file access.` : " · All files at session start.";
@@ -89,7 +109,7 @@ export async function discoverRules(ctx: Discovery) {
       example = relative(base, join(ctx.workspace, example)).split(sep).join("/");
     }
     for (const suffix of omp ? [".md", ".mdc"] : [".md"]) {
-      for await (const { id, path } of definitionFiles(source.dir, suffix, !omp)) {
+      for await (const { id, path } of definitionFiles(source.dir, suffix, ctx.driver.id === "claude")) {
         const entry = await ctx.add(path, source.scope, source.origin, { label: id, readOnly: !!source.plugin });
         if (entry) await check(entry, false, example);
       }
@@ -98,7 +118,7 @@ export async function discoverRules(ctx: Discovery) {
   async function check(entry: ResourceFile, sticky: boolean, example?: string) {
     try {
       const meta = splitMarkdown(await readDocument(entry.filePath, true) ?? "").metadata;
-      classify(entry, meta, omp, sticky, example);
+      classify(entry, meta, omp, sticky, example, ctx.driver.id === "antigravity");
       if (omp) noteCollision(seen, entry);
     } catch {
       entry.status = "inactive";
@@ -127,12 +147,18 @@ function triggerList(value: unknown) {
 
 export function ruleForm(input: ResourceLocation, file: ResourceFile, text: string): FileForm {
   const omp = input.providerId === "omp";
+  const antigravity = input.providerId === "antigravity";
   const { metadata } = splitMarkdown(text);
   const sticky = omp && basename(file.filePath) === "RULES.md" && basename(dirname(file.filePath)) !== "rules";
-  const key = omp ? "globs" : "paths";
+  const key = omp || antigravity ? Object.hasOwn(metadata, "glob") && !Object.hasOwn(metadata, "globs") ? "glob" : "globs" : "paths";
   const fields = [];
   if (!sticky) {
-    if (omp) {
+    if (antigravity) {
+      fields.push(field("trigger", "Activation", metadata.trigger ?? "model_decision", "Choose when Antigravity loads this rule.", {
+        options: ["model_decision", "always_on", "glob", "manual"],
+      }));
+      fields.push(field("description", "Description", metadata.description, "Required for model_decision rules; recommended for all rules."));
+    } else if (omp) {
       fields.push(field("description", "Rulebook description", metadata.description, "When should the agent look up this rule?"));
       fields.push(field("alwaysApply", "Always include", metadata.alwaysApply === true || !text ? "Yes" : "No",
         "Runtime triggers, if present, still take priority.", { options: ["Yes", "No"] }));
@@ -150,10 +176,18 @@ export function ruleForm(input: ResourceLocation, file: ResourceFile, text: stri
       !metadata.astCondition && !metadata["ast-condition"] && values.alwaysApply !== "Yes" && !values.description?.trim()) {
       throw new Error("Add a rulebook description or choose Always include.");
     }
+    if (antigravity) {
+      if (!["model_decision", "always_on", "glob", "manual"].includes(values.trigger!)) throw new Error("Choose a valid activation mode.");
+      if (values.trigger === "glob" && !patterns(values[key]!.split(/\r?\n/)).length) throw new Error("Add at least one file pattern for a glob rule.");
+      if (values.trigger === "model_decision" && !values.description?.trim()) throw new Error("Add a description for a model_decision rule.");
+    }
   }, (name, value) => {
-    if (name === key) return patterns(value.split(/\r?\n/));
+    if (name === key) {
+      const items = patterns(value.split(/\r?\n/));
+      return antigravity ? items.join(", ") : items;
+    }
     if (name === "alwaysApply") return value === "Yes";
-    if (name === "description") return value;
+    if (name === "description" || name === "trigger") return value;
     return triggerList(value.split(/\r?\n/)).split("\n");
   });
 }

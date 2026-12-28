@@ -32,6 +32,8 @@ export interface ProviderConfigDriver {
   readonly description: string;
   readonly format: ConfigFormat;
   readonly targets: readonly TargetDescriptor[];
+  /** Executables that count as this runtime when Paseo has no configured command. */
+  readonly binaryNames?: readonly string[];
 
   getCodec(targetId: string): FormatCodec;
   getBundledSchema(targetId: string, refresh?: boolean): Record<string, unknown> | Promise<Record<string, unknown>>;
@@ -42,6 +44,8 @@ export interface ProviderConfigDriver {
   getGlobalPrimaryPath(): string;
   getManagedDirectory?(): string | undefined;
   getWorkspaceConfigHint(): string;
+  /** Absolute executable Paseo configured for this runtime, when known. */
+  setLaunchBinary?(binary: string | null): void;
 
   resolveScopeFiles(input: {
     targetId: string;

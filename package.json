@@ -4,7 +4,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "keywords": [
     "paseo",
     "paseo-plugin",
@@ -12,7 +12,9 @@
     "omp",
     "claude-code",
     "codex",
-    "gemini-cli"
+    "gemini-cli",
+    "pi",
+    "antigravity-cli"
   ],
   "files": [
     "LICENSE",

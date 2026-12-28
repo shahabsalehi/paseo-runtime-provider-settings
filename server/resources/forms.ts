@@ -59,7 +59,7 @@ export function markdownForm(text: string, metadataFields: ResourceField[], body
 export function skillForm(input: ResourceLocation, file: ResourceFile, text: string) {
   const { metadata } = splitMarkdown(text);
   const id = basename(file.filePath) === "SKILL.md" ? basename(dirname(file.filePath)) : basename(file.filePath, ".md");
-  const portable = input.providerId === "gemini" || input.providerId === "codex";
+  const portable = ["gemini", "codex", "pi", "antigravity"].includes(input.providerId);
   return markdownForm(text, [
     field("name", "Name", metadata.name ?? id, portable ? "Use a short identifier, for example review-tests." : `The file supplies the identifier ${id}.`, { required: true }),
     field("description", "When to use it", metadata.description, "Describe a task this skill can help with.", { required: true }),

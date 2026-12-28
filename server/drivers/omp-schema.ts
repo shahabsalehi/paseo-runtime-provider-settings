@@ -16,7 +16,7 @@ const settingTypes: Record<string, string> = {
   array: "array", boolean: "boolean", enum: "string", number: "number", record: "object", string: "string",
 };
 
-export async function readOmpSettingsSchema(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
+export async function readOmpSettingsSchema(env: NodeJS.ProcessEnv, binary = "omp"): Promise<Record<string, unknown>> {
   // Ask the installed binary for its own defaults, not the owner's files or environment overrides.
   const scratch = await mkdtemp(join(tmpdir(), "paseo-omp-schema-"));
   try {
@@ -34,8 +34,8 @@ export async function readOmpSettingsSchema(env: NodeJS.ProcessEnv): Promise<Rec
       },
       timeout: 5000,
     };
-    const json = await execCommand("omp", ["config", "list", "--json"], isolated);
-    const display = await execCommand("omp", ["config", "list"], isolated);
+    const json = await execCommand(binary, ["config", "list", "--json"], isolated);
+    const display = await execCommand(binary, ["config", "list"], isolated);
     const entries = JSON.parse(json.stdout) as Record<string, {
       type: string;
       description?: string;
@@ -69,7 +69,7 @@ export async function readOmpSettingsSchema(env: NodeJS.ProcessEnv): Promise<Rec
     if (!Object.keys(properties).length) throw new Error("Empty OMP settings registry.");
     return { type: "object", properties };
   } catch {
-    throw new Error("Could not read the OMP settings registry. Confirm the daemon can run `omp config list --json`.");
+    throw new Error(`Could not read the OMP settings registry. Confirm the host can run \`${binary} config list --json\`.`);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

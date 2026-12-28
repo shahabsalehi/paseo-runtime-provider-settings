@@ -45,7 +45,8 @@ export async function discoverAgents(ctx: Discovery) {
   const suffix = runtime === "codex" ? ".toml" : ".md";
   const seen = new Map<string, ResourceFile>();
   for (const source of await definitionSources(ctx, "agents")) {
-    for await (const { path, id } of definitionFiles(source.dir, suffix, runtime === "opencode" || runtime === "claude")) {
+    for await (const { path, id } of definitionFiles(source.dir, suffix,
+      runtime === "opencode" || runtime === "claude" || runtime === "antigravity")) {
       const entry = await ctx.add(path, source.scope, `${source.origin} · ${relative(source.dir, path)}`,
         { label: id, readOnly: !!source.plugin, status: source.plugin ? "conditional" : "included" });
       if (!entry) continue;

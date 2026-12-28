@@ -38,7 +38,8 @@ export async function discoverCommands(ctx: Discovery) {
   for (const source of sources) {
     const directories = runtime === "opencode" ? [source.dir, join(dirname(source.dir), "command")] : [source.dir];
     for (const dir of directories) {
-      for await (const { id, path } of definitionFiles(dir, suffix, runtime !== "omp" || source.plugin === "Claude")) {
+      const nested = runtime !== "omp" && runtime !== "pi" || source.plugin === "Claude";
+      for await (const { id, path } of definitionFiles(dir, suffix, nested)) {
         const name = runtime === "opencode" ? id : id.replaceAll("/", ":");
         const label = source.plugin && runtime === "claude" ? `/${source.plugin}:${name}` : `/${name}`;
         const entry = await ctx.add(path, source.scope, `${source.origin} · ${relative(dirname(dir), path)}`, {

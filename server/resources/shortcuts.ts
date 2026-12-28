@@ -5,7 +5,7 @@ import { YamlCodec } from "../codecs/yaml";
 import { type Discovery, inspectPath, readDocument } from "./discovery";
 import { containsCredential, field, type FileForm } from "./forms";
 import { json, jsonData, record } from "./records";
-import { actionLabel, claudeActions, ompActions } from "./shortcut-actions";
+import { actionLabel, claudeActions, ompActions, piActions } from "./shortcut-actions";
 
 const yaml = new YamlCodec();
 const modifiers = ["ctrl", "alt", "shift", "super"];
@@ -62,6 +62,22 @@ function claudeBindings(text: string): Binding[] {
   return result;
 }
 
+function piBindings(text: string): Binding[] {
+  const data = jsonData(text);
+  const result: Binding[] = [];
+  for (const [action, raw] of Object.entries(data)) {
+    if (action === "$schema") continue;
+    if (!piActions.includes(action)) throw new Error("Unsupported Pi keybinding action.");
+    const keys = typeof raw === "string" ? [raw] : raw;
+    if (!Array.isArray(keys) || keys.some((key) => typeof key !== "string")) throw new Error("Expected a shortcut or list of shortcuts.");
+    for (const key of keys) chord(key, false);
+    const context = action.startsWith("tui.editor.") ? "Editor" : action.startsWith("tui.input.") ? "Input"
+      : action.startsWith("tui.select.") ? "Lists" : action.startsWith("tui.altScreen.") ? "Transcript" : "Application";
+    result.push({ id: action, action, context, keys, disabled: keys.length === 0 });
+  }
+  return result;
+}
+
 function ompBindings(text: string, legacy = false): Binding[] {
   const parsed = legacy ? { data: jsonData(text, new JsoncCodec()), errors: [] } : yaml.parse(text);
   if (parsed.errors.length) throw new Error("Invalid keybindings file.");
@@ -87,7 +103,38 @@ async function ompPath(directory: string) {
 
 export async function discoverShortcuts(ctx: Discovery) {
   const claude = ctx.driver.id === "claude";
+  const pi = ctx.driver.id === "pi";
   ctx.notes.push("These are terminal shortcuts, not Paseo shortcuts. Disable leaves a key or action unbound. Reset removes just this override so the underlying binding can return.");
+  if (pi) {
+    const path = join(ctx.global, "keybindings.json");
+    const file = await ctx.add(path, "global", "Pi user keybindings", { create: true });
+    if (!file) return;
+    ctx.files.pop();
+    try {
+      const bindings = piBindings(await readDocument(path) ?? "");
+      const owners = new Map<string, ResourceFile>();
+      for (const binding of bindings) {
+        const keys = binding.keys.join(", ");
+        const row = { ...file, label: `${actionLabel(binding.action)} · ${keys || "Disabled"}`,
+          itemId: binding.id, group: binding.context, reason: `Pi user keybindings · ${binding.context} · ${binding.action}` };
+        ctx.files.push(row);
+        for (const key of binding.keys) {
+          const normalized = chord(key, false);
+          const other = owners.get(normalized);
+          if (other) {
+            other.reason += ` · Duplicate shortcut: ${normalized}`;
+            row.reason += ` · Duplicate shortcut: ${normalized}`;
+          }
+          owners.set(normalized, row);
+        }
+      }
+      if (file.writable) ctx.files.push({ ...file, itemId: addId, label: "Add shortcut", exists: false, status: "new", reason: "Pi user keybindings · keybindings.json" });
+    } catch {
+      ctx.notes.push("Pi user keybindings: check keybindings.json for invalid actions or shortcuts. No changes were made.");
+    }
+    ctx.notes.push("Pi custom keybindings replace the default keys for an action. Run /reload in Pi to apply changes.");
+    return;
+  }
   const owners = new Map<string, ResourceFile>();
   const overrides = new Map<string, ResourceFile>();
   const root = join(ctx.home, ctx.env.PI_CONFIG_DIR || ".omp");
@@ -146,6 +193,35 @@ function actionField(key: string, choices: string[], selected = "", context?: st
     optionLabels: Object.fromEntries(choices.map((action) => [action, `${actionLabel(action)} (${action})`])),
     when: context ? { key: "context", values: [context] } : undefined,
   });
+}
+
+function piForm(file: ResourceFile, text: string): FileForm {
+  const all = piBindings(text);
+  const current = all.find((row) => row.id === file.itemId);
+  const bound = new Set(all.map(({ id }) => id));
+  return {
+    fields: [
+      ...(!current ? [actionField("action", piActions.filter((id) => !bound.has(id)))] : []),
+      field("mode", "Shortcut behavior", current?.disabled ? "Disable" : "Assign",
+        "A custom shortcut replaces the action’s existing keys. Reset restores Pi’s built-in keys.",
+        { options: current ? ["Assign", "Disable", "Reset"] : ["Assign", "Disable"] }),
+      field("keys", "Shortcuts", current?.keys.join("\\n"), "One Pi key per line, such as Ctrl+Shift+N.", {
+        required: true, multiline: true, when: { key: "mode", values: ["Assign"] },
+      }),
+    ],
+    render(values) {
+      const action = current?.action ?? values.action!;
+      if (values.mode === "Reset") return json.deletePath(text, [action]);
+      const keys = values.mode === "Disable" ? [] : values.keys!.split(/\\r?\\n/).map((value) => value.trim());
+      const taken = new Set(all.filter((row) => row !== current).flatMap((row) => row.keys.map((key) => chord(key, false))));
+      for (const key of keys) {
+        const normalized = chord(key, false);
+        if (taken.has(normalized)) throw new Error(`${key} is already assigned. Choose a different shortcut.`);
+        taken.add(normalized);
+      }
+      return json.setPath(text, [action], keys.length === 1 ? keys[0] : keys);
+    },
+  };
 }
 
 function ompForm(file: ResourceFile, text: string): FileForm {
@@ -228,5 +304,5 @@ function claudeForm(file: ResourceFile, text: string): FileForm {
 }
 
 export function shortcutForm(input: ResourceLocation, file: ResourceFile, text: string) {
-  return input.providerId === "claude" ? claudeForm(file, text) : ompForm(file, text);
+  return input.providerId === "claude" ? claudeForm(file, text) : input.providerId === "pi" ? piForm(file, text) : ompForm(file, text);
 }

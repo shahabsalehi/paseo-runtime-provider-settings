@@ -24,6 +24,8 @@ type DefinitionSource = { dir: string; scope: ResourceFile["scope"]; origin: str
 
 export async function definitionSources(ctx: Discovery, folder: string) {
   const runtime = ctx.driver.id;
+  const nativeDir = runtime === "antigravity" ? ".agents" : `.${runtime}`;
+  const nativeFolder = runtime === "pi" && folder === "commands" ? "prompts" : folder;
   const sources: DefinitionSource[] = [];
   if (runtime === "claude" && ctx.managed) {
     sources.push({ dir: join(ctx.managed, ".claude", folder), scope: "managed", origin: "Organization" });
@@ -32,17 +34,19 @@ export async function definitionSources(ctx: Discovery, folder: string) {
     : runtime === "gemini" ? [ctx.workspace] : ctx.dirs.slice().reverse();
   for (const dir of project) {
     if (!dir) continue;
-    sources.push({ dir: join(dir, `.${runtime}`, folder), scope: ctx.scope(dir), origin: dir === ctx.workspace ? "This project" : "Inherited project" });
+    sources.push({ dir: join(dir, nativeDir, nativeFolder), scope: ctx.scope(dir), origin: dir === ctx.workspace ? "This project" : "Inherited project" });
   }
-  sources.push({ dir: join(ctx.global, folder), scope: "global", origin: runtime === "omp" ? "Active OMP profile" : "Your defaults" });
+  sources.push({ dir: join(ctx.global, nativeFolder), scope: "global", origin: runtime === "omp" ? "Active OMP profile" : "Your defaults" });
   for await (const pkg of packageDirectories(ctx)) {
-    sources.push({ dir: join(pkg.root, folder), scope: pkg.scope, origin: `Package: ${pkg.name}`, plugin: pkg.name });
+    sources.push({ dir: join(pkg.root, nativeFolder), scope: pkg.scope, origin: `Package: ${pkg.name}`, plugin: pkg.name });
   }
   return sources;
 }
 
 export function definitionTarget(ctx: Discovery, folder: string) {
-  return join(ctx.workspace ? join(ctx.workspace, `.${ctx.driver.id}`) : ctx.global, folder);
+  const nativeDir = ctx.driver.id === "antigravity" ? ".agents" : `.${ctx.driver.id}`;
+  const nativeFolder = ctx.driver.id === "pi" && folder === "commands" ? "prompts" : folder;
+  return join(ctx.workspace ? join(ctx.workspace, nativeDir) : ctx.global, nativeFolder);
 }
 
 export function noteCollision(seen: Map<string, ResourceFile>, file: ResourceFile, merge = false) {

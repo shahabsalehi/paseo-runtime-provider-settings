@@ -20,6 +20,22 @@ export const ompActions = [
   ...actions("tui.select.", "up down pageUp pageDown confirm cancel"),
 ];
 
+export const piActions = [
+  ...actions("tui.editor.", `cursorUp cursorDown historyPrevious historyNext cursorLeft cursorRight cursorWordLeft cursorWordRight cursorLineStart
+    cursorLineEnd jumpForward jumpBackward pageUp pageDown deleteCharBackward deleteCharForward deleteWordBackward deleteWordForward
+    deleteToLineStart deleteToLineEnd yank yankPop undo`),
+  ...actions("tui.input.", "newLine submit tab copy"),
+  ...actions("tui.select.", "up down pageUp pageDown confirm cancel"),
+  ...actions("tui.altScreen.", `pageUp pageDown halfPageUp halfPageDown lineUp lineDown previousPrompt nextPrompt search searchNext
+    searchPrevious searchClose top bottom`),
+  ...actions("app.", `interrupt clear exit suspend editor.external clipboard.pasteImage session.new session.tree session.fork session.resume
+    session.togglePath session.toggleSort session.toggleNamedFilter session.rename session.delete session.deleteNoninvasive model.select
+    model.cycleForward model.cycleBackward models.save thinking.cycle thinking.save thinking.toggle tools.expand message.copy message.followUp
+    message.dequeue tree.foldOrUp tree.unfoldOrDown tree.editLabel tree.toggleLabelTimestamp tree.filter.default tree.filter.noTools
+    tree.filter.userOnly tree.filter.labeledOnly tree.filter.all tree.filter.cycleForward tree.filter.cycleBackward models.enableAll
+    models.clearAll models.toggleProvider models.reorderUp models.reorderDown`),
+];
+
 const select = actions("select:", "next previous pageUp pageDown first last accept cancel");
 const paneScroll = actions("pane:", "scrollUp scrollDown pageUp pageDown top bottom");
 const above = actions("abovePrompt:", "next previous press leave");

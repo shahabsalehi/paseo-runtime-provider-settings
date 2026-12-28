@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:paseo:antigravity:mcp-config",
+  "title": "Antigravity MCP servers",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "mcpServers": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9_.-]{1,128}$": {
+          "type": "object",
+          "properties": {
+            "type": { "enum": ["stdio", "http"] },
+            "command": { "type": "string", "minLength": 1 },
+            "serverUrl": { "type": "string", "minLength": 1 },
+            "url": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "type": "object", "additionalProperties": { "type": "string" } },
+            "cwd": { "type": "string" },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "authProviderType": { "type": "string" },
+            "oauth": { "type": "object", "additionalProperties": true },
+            "disabled": { "type": "boolean" },
+            "enabledTools": { "type": "array", "items": { "type": "string" } },
+            "disabledTools": { "type": "array", "items": { "type": "string" } },
+            "tools": { "type": "object", "additionalProperties": true },
+            "timeoutSeconds": { "type": "integer" }
+          },
+          "oneOf": [
+            { "required": ["command"], "not": { "anyOf": [{ "required": ["serverUrl"] }, { "required": ["url"] }] } },
+            { "required": ["serverUrl"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["url"] }] } },
+            { "required": ["url"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["serverUrl"] }] } }
+          ],
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

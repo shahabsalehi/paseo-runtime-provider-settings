@@ -84,8 +84,15 @@ export async function discoverThemes(ctx: Discovery) {
   const sources: { dir: string; scope: ResourceFile["scope"]; origin: string; plugin?: boolean }[] = [];
   if (runtime === "opencode") {
     for (const dir of ctx.dirs.slice().reverse()) sources.push({ dir: join(dir, ".opencode"), scope: ctx.scope(dir), origin: dir === ctx.workspace ? "This project" : "Parent folder" });
+    sources.push({ dir: ctx.global, scope: "global", origin: "Your theme folder" });
+  } else if (runtime === "pi") {
+    for (const dir of ctx.dirs.slice().reverse()) sources.push({ dir: join(dir, ".pi"), scope: ctx.scope(dir), origin: dir === ctx.workspace ? "This project · trust required" : "Parent project · trust required" });
+    sources.push({ dir: ctx.global, scope: "global", origin: "Pi user themes" });
+  } else if (runtime === "antigravity") {
+    sources.push({ dir: join(ctx.home, ".gemini", "antigravity-cli"), scope: "global", origin: "Antigravity CLI user themes" });
+  } else {
+    sources.push({ dir: ctx.global, scope: "global", origin: runtime === "omp" ? "Active OMP profile" : "Your theme folder" });
   }
-  sources.push({ dir: ctx.global, scope: "global", origin: runtime === "omp" ? "Active OMP profile" : "Your theme folder" });
   if (runtime === "claude") {
     for await (const pkg of packageDirectories(ctx)) sources.push({ dir: pkg.root, scope: pkg.scope, origin: `Package: ${pkg.name}`, plugin: true });
   }
@@ -111,10 +118,10 @@ function terminalColor(index: number) {
 }
 
 function preview(value: unknown, runtime: string) {
-  if (typeof value === "number" && runtime === "omp") return terminalColor(value);
+  if (typeof value === "number" && (runtime === "omp" || runtime === "pi")) return terminalColor(value);
   if (typeof value !== "string") return;
   if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return value;
-  if (runtime === "claude" || runtime === "gemini") {
+  if (runtime === "claude" || runtime === "gemini" || runtime === "antigravity") {
     const channels = /^rgb\(\s*(\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\s*\)$/.exec(value);
     if (channels) return rgb(channels.slice(1).map(Number));
     const index = /^ansi256\((\d{1,3})\)$/.exec(value);
@@ -133,7 +140,8 @@ export function themeForm(input: ResourceLocation, file: ResourceFile, text: str
   const theme = readOwnConfigPath(data, selected);
   if (!record(theme)) throw new Error("Invalid theme.");
   const roots = runtime === "claude" ? ["overrides"] : runtime === "omp" ? ["colors", "vars", "export", "terminal"]
-    : runtime === "opencode" ? ["base", "light", "dark", "defs", "theme"] : [...geminiKeys];
+    : runtime === "opencode" ? ["base", "light", "dark", "defs", "theme"]
+      : runtime === "pi" ? ["vars", "colors", "export"] : runtime === "antigravity" ? ["colors", "overrides", "code"] : [...geminiKeys];
   const colors: { path: (string | number)[]; label: string; value: string; hint: string }[] = [];
   function collect(value: unknown, path: (string | number)[]) {
     if (path.length > 12) return;

@@ -42,6 +42,7 @@ function ProviderRuntimeRow({
           {provider.format.toUpperCase()}{provider.detectedVersion ? ` · ${provider.detectedVersion}` : ""}
         </Text>
       </View>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>Settings</Text>
       <Icon name="ChevronRight" size={16} color={theme.colors.foregroundMuted} />
     </Pressable>
   );

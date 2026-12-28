@@ -46,6 +46,7 @@ export class OmpConfigDriver implements ProviderConfigDriver {
   private schema?: Promise<Record<string, unknown>>;
   private readonly env: NodeJS.ProcessEnv;
   private readonly home: string;
+  private launchBinary: string | null = null;
 
   constructor(env: NodeJS.ProcessEnv = process.env, home = homedir()) {
     this.env = env;
@@ -57,7 +58,7 @@ export class OmpConfigDriver implements ProviderConfigDriver {
 
   getBundledSchema(_target: string, refresh?: boolean): Promise<Record<string, unknown>> {
     if (refresh) this.schema = undefined;
-    return this.schema ??= readOmpSettingsSchema(this.env).catch((error: unknown) => {
+    return this.schema ??= readOmpSettingsSchema(this.env, this.launchBinary ?? "omp").catch((error: unknown) => {
       this.schema = undefined;
       throw error;
     });
@@ -75,6 +76,7 @@ export class OmpConfigDriver implements ProviderConfigDriver {
   }
 
   getWorkspaceConfigHint() { return "<workspace>/.omp/config.yml"; }
+  setLaunchBinary(binary: string | null) { this.launchBinary = binary; }
 
   async resolveScopeFiles(input: { workspacePath?: string | null }): Promise<ResolvedScopeFile[]> {
     const canonical = this.getGlobalPrimaryPath();

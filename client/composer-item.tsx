@@ -13,7 +13,8 @@ import { useCallback, useEffect, useState } from "react";
 import { listRuntimeActionsRpc, normalizeRuntimeId } from "../shared/contracts";
 import { ProviderSettingsEditor } from "./editor";
 
-type WorkspaceTarget = { directory: string; name: string };
+type WorkspaceTarget = { directory: string; name: string; id?: string };
+type CompactSettingsTarget = { providerId: string; workspacePath?: string; workspaceName?: string; workspaceId?: string };
 
 function AgentComposerProbe({
   agentRef,
@@ -32,8 +33,8 @@ function AgentComposerProbe({
   const name = workspace?.title || workspace?.name || directory?.split(/[\\/]/).pop() || "Workspace";
 
   useEffect(() => {
-    if (directory) onResolved({ directory, name });
-  }, [directory, name, onResolved]);
+    if (directory) onResolved({ directory, name, id: agent?.workspace?.id });
+  }, [agent?.workspace, directory, name, onResolved]);
 
   return null;
 }
@@ -64,7 +65,9 @@ function RunningAgentWorkspaceResolver({
  * Composer toolbar control mounted beside the runtime's model/mode/thinking controls under the prompt input.
  * Uses a dialog on wide layouts, where composer items sit outside the Agent settings sheet.
  */
-export function ComposerRuntimeSettingsItem({ theme, layout, host }: PluginComposerItemProps) {
+export function ComposerRuntimeSettingsItem({
+  theme, layout, host, onOpenCompactSettings,
+}: PluginComposerItemProps & { onOpenCompactSettings: (target: CompactSettingsTarget) => void }) {
   const composer = useComposer();
   const paseoProviderId = composer.agent.provider;
   const providerId = normalizeRuntimeId(paseoProviderId ?? "");
@@ -72,7 +75,7 @@ export function ComposerRuntimeSettingsItem({ theme, layout, host }: PluginCompo
   const actions = useQuery({
     queryKey: ["providerSettings.actions", host.id],
     queryFn: () => listActions({}),
-    enabled: !layout.compact && Boolean(providerId),
+    enabled: Boolean(providerId),
   });
   const provider = actions.data?.find((entry) => entry.id === providerId);
 
@@ -86,7 +89,7 @@ export function ComposerRuntimeSettingsItem({ theme, layout, host }: PluginCompo
   }, [composer]);
   // The host SDK does not expose a workspace identity for draft composers.
   const resolvedTarget = agentTarget?.composer === composer ? agentTarget.workspace : null;
-  if (layout.compact || !provider) return null;
+  if (!provider) return null;
   const providerLabel = providerId === "omp" ? "OMP" : provider.label;
 
   return (
@@ -101,7 +104,9 @@ export function ComposerRuntimeSettingsItem({ theme, layout, host }: PluginCompo
       <Action
         title={`${providerLabel} Settings`}
         icon="SlidersHorizontal"
-        onPress={() => setModalOpen(true)}
+        onPress={() => layout.compact
+          ? onOpenCompactSettings({ providerId, workspacePath: resolvedTarget?.directory, workspaceName: resolvedTarget?.name, workspaceId: resolvedTarget?.id })
+          : setModalOpen(true)}
       />
 
       {modalOpen ? (

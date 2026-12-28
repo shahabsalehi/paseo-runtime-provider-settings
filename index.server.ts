@@ -11,21 +11,36 @@ import {
   updateSettingRpc,
 } from "./shared/contracts";
 import { ProviderCatalogService } from "./server/drivers/catalog";
+import { AntigravityConfigDriver } from "./server/drivers/antigravity";
 import { ClaudeConfigDriver } from "./server/drivers/claude";
 import { CodexConfigDriver } from "./server/drivers/codex";
 import { GeminiConfigDriver } from "./server/drivers/gemini";
 import { OmpConfigDriver } from "./server/drivers/omp";
 import { OpenCodeConfigDriver } from "./server/drivers/opencode";
+import { PiConfigDriver } from "./server/drivers/pi";
 import { ProviderSettingsEngine } from "./server/engine";
 import { SchemaCacheService } from "./server/schema-cache";
 import { WorkspaceGuard } from "./server/workspace-guard";
 import { ResourceService } from "./server/resources/service";
 import { listResourcesRpc, openResourceRpc, previewResourceRpc, saveResourceRpc } from "./shared/resources";
 
+type PaseoProviderPolicy = {
+  paseoTools?: { enabled?: boolean; disabledTools?: string[] };
+  options?: unknown;
+};
+type PaseoRuntimeConfig = {
+  providers?: Record<string, PaseoProviderPolicy>;
+  agents?: { providers?: Record<string, PaseoProviderPolicy> };
+  tools?: { enabled?: boolean };
+  mcp?: { enabled?: boolean; injectIntoAgents?: boolean };
+};
+
 export default function contribute(server: PluginServerContext) {
   const catalog = new ProviderCatalogService([
     new OpenCodeConfigDriver(),
     new OmpConfigDriver(),
+    new PiConfigDriver(),
+    new AntigravityConfigDriver(),
     new ClaudeConfigDriver(),
     new CodexConfigDriver(),
     new GeminiConfigDriver(),
@@ -48,9 +63,10 @@ export default function contribute(server: PluginServerContext) {
   );
   server.handle(listProvidersRpc, (_input, context) => engine.listProvidersAndWorkspaces(context));
   server.handle(getPaseoLaunchPolicyRpc, async ({ paseoProviderId }, { paseo }) => {
-    const { config } = await paseo.config.get();
-    const provider = Object.hasOwn(config.providers, paseoProviderId) ? config.providers[paseoProviderId] : undefined;
-    const enabled = config.tools?.enabled ?? (config.mcp.enabled !== false && config.mcp.injectIntoAgents !== false);
+    const { config: rawConfig } = await paseo.config.get();
+    const config = rawConfig as PaseoRuntimeConfig;
+    const provider = config.providers?.[paseoProviderId] ?? config.agents?.providers?.[paseoProviderId];
+    const enabled = config.tools?.enabled ?? (config.mcp?.enabled !== false && config.mcp?.injectIntoAgents !== false);
     const policy = provider?.paseoTools;
     const tools = !enabled ? "host-off" : policy?.enabled === false ? "provider-off"
       : policy?.disabledTools?.length ? "limited" : "automatic";

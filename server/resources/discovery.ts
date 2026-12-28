@@ -67,7 +67,7 @@ export class Discovery {
     this.driver = driver;
     this.home = home;
     this.env = env;
-    this.global = dirname(driver.getGlobalPrimaryPath());
+    this.global = driver.id === "antigravity" ? join(home, ".gemini", "config") : dirname(driver.getGlobalPrimaryPath());
     this.managed = driver.getManagedDirectory?.();
     this.workspace = workspace?.workspacePath;
     this.root = workspace?.projectRootPath;

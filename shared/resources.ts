@@ -22,15 +22,15 @@ export const resourceSections: Record<ResourceKind, {
   },
   commands: {
     title: "Slash commands", icon: "Terminal", hint: "Save a prompt you can run by typing /.",
-    search: "commands templates arguments prompts .toml", providers: ["claude", "gemini", "omp", "opencode"],
+    search: "commands templates arguments prompts .toml", providers: ["claude", "gemini", "omp", "opencode", "pi"],
   },
   rules: {
     title: "Guidance rules", icon: "ListChecks", hint: "See which guidance applies to a file path.",
-    search: "path glob paths rules/*.md RULES.md mdc sticky alwaysApply", providers: ["claude", "omp"],
+    search: "path glob paths rules/*.md RULES.md mdc sticky alwaysApply", providers: ["claude", "omp", "antigravity"],
   },
   mcp: {
     title: "MCP server files", icon: "Plug", hint: "Define a local command or remote tool server.",
-    search: ".mcp.json mcpServers transport http sse stdio", providers: ["claude", "omp"],
+    search: ".mcp.json mcpServers transport http sse stdio", providers: ["claude", "omp", "pi", "antigravity"],
   },
   models: {
     title: "Models and providers", icon: "Boxes", hint: "Enter a provider ID or provider/model to add a model to the active profile.",
@@ -46,7 +46,7 @@ export const resourceSections: Record<ResourceKind, {
   },
   hooks: {
     title: "Hooks and workflows", icon: "Workflow", hint: "See what can run automatically and what you start yourself.",
-    search: "hooks.json lifecycle scripts workflows events matcher", providers: ["claude", "codex", "gemini", "omp"],
+    search: "hooks.json lifecycle scripts workflows events matcher", providers: ["claude", "codex", "gemini", "omp", "antigravity"],
   },
   inventory: {
     title: "Plugin inventory", icon: "Puzzle", hint: "Find where tools, extensions and skills come from. Read only.",
@@ -63,7 +63,7 @@ export const resourceSections: Record<ResourceKind, {
   },
   shortcuts: {
     title: "Terminal shortcuts", icon: "Keyboard", hint: "Assign, disable or reset a shortcut in this runtime. Paseo’s shortcuts stay the same.",
-    search: "keyboard hotkeys keybindings.json keybindings.yml keymap keys chord context remap", providers: ["claude", "omp"],
+    search: "keyboard hotkeys keybindings.json keybindings.yml keymap keys chord context remap", providers: ["claude", "omp", "pi"],
   },
 };
 

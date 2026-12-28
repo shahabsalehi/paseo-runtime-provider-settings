@@ -12,7 +12,7 @@ const jsonc = new JsoncCodec("jsonc", false);
 const secret = (value: string) => containsCredential(value) || /--(?:token|secret|password|api[-_]?key|authorization)(?:\s|=)/i.test(value);
 
 type Handler = {
-  event: string; matcher: string; type: string; action?: string; timeout?: number; private: boolean;
+  event: string; matcher: string; type: string; action?: string; timeout?: number; private: boolean; disabled?: boolean;
   path: (string | number)[]; key?: string;
 };
 
@@ -21,6 +21,39 @@ function parse(text: string, filePath: string, provider: string) {
   const { data, errors } = codec instanceof TomlCodec ? codec.parse(text) : { data: jsonData(text, codec), errors: [] };
   if (errors.length || (data.hooks !== undefined && !record(data.hooks))) throw new Error("Check the hooks object in the source file.");
   const handlers = new Map<string, Handler>();
+  if (provider === "antigravity") {
+    const lifecycle = new Set(["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"]);
+    for (const [name, definition] of Object.entries(data)) {
+      if (name === "$schema") continue;
+      if (!record(definition)) throw new Error("Expected named Antigravity hook definitions.");
+      const disabled = definition.enabled === false;
+      for (const [event, raw] of Object.entries(definition)) {
+        if (event === "enabled" || !lifecycle.has(event)) continue;
+        if (!Array.isArray(raw)) throw new Error("Expected an Antigravity hook list.");
+        const grouped = event === "PreToolUse" || event === "PostToolUse";
+        const groups = grouped ? raw.map((group, index) => {
+          if (!record(group) || !Array.isArray(group.hooks)) throw new Error("Expected a matcher group with hooks.");
+          return { matcher: typeof group.matcher === "string" ? group.matcher : "All matches", hooks: group.hooks,
+            path: [name, event, index, "hooks"] as (string | number)[] };
+        }) : [{ matcher: "All matches", hooks: raw, path: [name, event] as (string | number)[] }];
+        for (const [g, group] of groups.entries()) {
+          for (const [i, hook] of group.hooks.entries()) {
+            if (!record(hook)) throw new Error("Expected an Antigravity hook handler.");
+            if (hook.type !== undefined && hook.type !== "command") throw new Error("Unsupported Antigravity hook handler type.");
+            const command = hook.command;
+            if (typeof command !== "string" || !command.trim()) throw new Error("Missing Antigravity hook command.");
+            const timeout = hook.timeout;
+            if (timeout !== undefined && (typeof timeout !== "number" || timeout <= 0)) throw new Error("Invalid timeout.");
+            const path = grouped ? [...group.path, i] : [...group.path, i];
+            const key = JSON.stringify([name, event, g, i]);
+            handlers.set(key, { event, type: "command", key: "command", action: command, timeout, matcher: group.matcher,
+              path, disabled, private: secret(JSON.stringify(hook)) || secret(group.matcher) });
+          }
+        }
+      }
+    }
+    return { handlers, codec };
+  }
   for (const [event, groups] of Object.entries(data.hooks ?? {})) {
     if (!Array.isArray(groups) || !/^[a-zA-Z][\w-]*$/.test(event)) continue;
     for (const [g, group] of groups.entries()) {
@@ -43,7 +76,7 @@ function parse(text: string, filePath: string, provider: string) {
 }
 
 /** Resolve only a literal script operand, never a shell expression, search path, or account file. */
-async function scriptFor(ctx: Discovery, command: string, scope: ResourceFile["scope"], pkg?: string) {
+async function scriptFor(ctx: Discovery, command: string, scope: ResourceFile["scope"], pkg?: string, commandRoot?: string) {
   const match = /(?:^|\s)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'`;&|<>]+))(?=\s|$)/g;
   let path: string | undefined;
   for (const word of command.matchAll(match)) {
@@ -51,7 +84,7 @@ async function scriptFor(ctx: Discovery, command: string, scope: ResourceFile["s
     if (/\.(?:[cm]?[jt]s|py|sh|bash|ps1|rb)$/i.test(value)) { path = value; break; }
   }
   if (!path) return;
-  const root = pkg ?? (scope === "global" ? ctx.global : scope === "managed" ? ctx.managed : ctx.workspace);
+  const root = pkg ?? commandRoot ?? (scope === "global" ? ctx.global : scope === "managed" ? ctx.managed : ctx.workspace);
   if (!root) return false;
   const expanded = path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=[/\\])/, ctx.home)
     .replace(/^\$\{?(?:CLAUDE_PROJECT_DIR|GEMINI_PROJECT_DIR|CODEX_PROJECT_DIR)\}?(?=[/\\])/, ctx.workspace ?? "$")
@@ -69,7 +102,7 @@ export async function discoverHooks(ctx: Discovery) {
   const events = new Map<string, ResourceFile[]>();
   const scripts = new Map<string, { event: string; scope: ResourceFile["scope"] }>();
   const seen = new Set<string>();
-  async function source(path: string, scope: ResourceFile["scope"], origin: string, pkg?: string) {
+  async function source(path: string, scope: ResourceFile["scope"], origin: string, pkg?: string, commandRoot?: string) {
     if (seen.has(path)) return;
     seen.add(path);
     let handlers = new Map<string, Handler>();
@@ -77,18 +110,22 @@ export async function discoverHooks(ctx: Discovery) {
       handlers = parse(text, path, provider).handlers;
       return Array.from(handlers, ([id, hook]) => ({ id, label: `${hook.event} · ${hook.type}`,
         reason: hook.private ? "Private handler · contents hidden" : hook.matcher,
-        readOnly: hook.private || !hook.key || !!pkg || !["global", "private"].includes(scope) }));
-    }, !pkg && (scope === "global" || scope === "private") ? "edit" : undefined);
+        readOnly: hook.private || !hook.key || !!pkg || !(provider === "antigravity" ? ["global", "workspace"].includes(scope) : ["global", "private"].includes(scope)) }));
+    }, !pkg && (scope === "global" || scope === "private" || provider === "antigravity" && scope === "workspace") ? "edit" : undefined);
     for (const file of rows) {
       const hook = handlers.get(file.itemId!)!;
       file.group = "Automatic hooks";
       const peers = events.get(hook.event) ?? [];
       peers.push(file);
       events.set(hook.event, peers);
+      if (hook.disabled) {
+        file.status = "inactive";
+        file.reason += " · Disabled";
+      }
       if (!hook.action || hook.private) continue;
       if (!file.writable) file.details = hook.action;
       if (hook.type !== "command") continue;
-      const script = await scriptFor(ctx, hook.action, scope, pkg);
+      const script = await scriptFor(ctx, hook.action, scope, pkg, commandRoot);
       if (script === false) file.reason += " · Unresolved script (missing, external or linked)";
       else if (script) {
         file.reason += ` · Script: ${basename(script)}`;
@@ -96,7 +133,15 @@ export async function discoverHooks(ctx: Discovery) {
       }
     }
   }
-  if (provider !== "omp") {
+  if (provider === "antigravity") {
+    await source(join(ctx.global, "hooks.json"), "global", "Antigravity global hooks", undefined, ctx.global);
+    for (const dir of ctx.dirs.slice().reverse()) {
+      const directory = join(dir, ".agents");
+      await source(join(directory, "hooks.json"), ctx.scope(dir),
+        dir === ctx.workspace ? "Antigravity workspace hooks · trust required" : "Antigravity parent hooks · trust required",
+        undefined, directory);
+    }
+  } else if (provider !== "omp") {
     for (const layer of ctx.layers) {
       if (!layer.exists) continue;
       const scope = layer.scope === "system" || layer.scope === "managed" ? "managed" : layer.scope === "workspace_local" ? "private"

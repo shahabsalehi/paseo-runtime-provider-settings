@@ -9,7 +9,7 @@ type Scope = ResourceFile["scope"];
 export async function discoverSkills(ctx: Discovery) {
   const runtime = ctx.driver.id;
   const user = runtime === "codex" ? join(ctx.home, ".agents") : ctx.global;
-  const nativeDir = runtime === "codex" ? ".agents" : `.${runtime}`;
+  const nativeDir = runtime === "codex" || runtime === "antigravity" ? ".agents" : `.${runtime}`;
   const sources: { dir: string; scope: Scope; origin: string; readOnly: boolean; plugin?: string; disabled?: boolean }[] = [];
   const add = (root: string, scope: Scope, origin: string, readOnly = true, disabled = false) => {
     sources.push({ dir: join(root, "skills"), scope, origin, readOnly, disabled });
@@ -34,7 +34,20 @@ export async function discoverSkills(ctx: Discovery) {
         disabled.has("agents") || ctx.setting("skills", "enableAgentsProject") === false);
     }
   }
-  if (runtime === "gemini") {
+  if (runtime === "antigravity") {
+    add(user, "global", "Antigravity personal skill", false);
+    add(join(ctx.home, ".agents"), "global", "Shared .agents skill");
+    add(join(ctx.home, ".gemini"), "global", "Gemini CLI skill");
+    add(join(ctx.home, ".gemini", "antigravity-cli"), "global", "Antigravity CLI skill");
+    for (const dir of ctx.dirs.slice().reverse()) add(join(dir, ".agents"), ctx.scope(dir), "Workspace .agents skill", false);
+  } else if (runtime === "pi") {
+    add(user, "global", "Personal Pi skill", false);
+    add(join(ctx.home, ".agents"), "global", "Shared .agents skill");
+    for (const dir of ctx.dirs.slice().reverse()) {
+      add(join(dir, ".pi"), ctx.scope(dir), "Pi project skill", false);
+      add(join(dir, ".agents"), ctx.scope(dir), "Shared .agents skill");
+    }
+  } else if (runtime === "gemini") {
     add(user, "global", "Gemini personal skill", false);
     add(join(ctx.home, ".agents"), "global", "Shared .agents alias");
     if (ctx.workspace) {
@@ -117,7 +130,8 @@ export async function discoverSkills(ctx: Discovery) {
       } else file.reason += " · Takes priority for this name";
     }
   }
-  const target = ctx.workspace ? join(ctx.workspace, nativeDir, "skills") : join(user, "skills");
+  const targetRoot = ctx.workspace ? join(ctx.workspace, nativeDir) : user;
+  const target = join(targetRoot, "skills");
   await ctx.offer(target, "Skill", "review-tests", (name) => join(name, "SKILL.md"),
     "Create only the skill instructions. No scripts will run or be installed.");
   ctx.notes.push("This shows files on disk. Runtime permissions and session options can still limit availability. No scripts are run.");

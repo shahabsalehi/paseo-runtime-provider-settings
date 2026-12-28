@@ -152,6 +152,35 @@ async function gemini(ctx: Discovery) {
   }
 }
 
+async function pi(ctx: Discovery) {
+  const sources = [
+    { dir: ctx.global, scope: "global" as const, label: "Pi user directory" },
+    ...ctx.dirs.slice().reverse().map((dir) => ({ dir: join(dir, ".pi"), scope: ctx.scope(dir), label: dir === ctx.workspace ? "Project" : "Parent project" })),
+  ];
+  for (const source of sources) {
+    for (const [name, label] of [["SYSTEM.md", "System instructions"], ["APPEND_SYSTEM.md", "Additional instructions"]]) {
+      await ctx.add(join(source.dir, name), source.scope, `${source.label} · Pi instructions; project files require trust.`,
+        { create: source.scope !== "parent", label });
+    }
+  }
+  ctx.notes.push("Pi reads SYSTEM.md and APPEND_SYSTEM.md as text. This view does not expand templates or run extensions.");
+}
+
+async function antigravity(ctx: Discovery) {
+  const home = join(ctx.home, ".gemini");
+  for (const [dir, origin] of [[home, "Antigravity global guidance"], [ctx.global, "Antigravity config guidance"]] as const) {
+    for (const name of ["AGENTS.md", "GEMINI.md"]) {
+      await ctx.add(join(dir, name), "global", origin, { create: true, label: name });
+    }
+  }
+  for (const dir of ctx.dirs.slice().reverse()) {
+    for (const path of [join(dir, "AGENTS.md"), join(dir, "GEMINI.md"), join(dir, ".agents/AGENTS.md"), join(dir, ".agents/GEMINI.md")]) {
+      await ctx.add(path, ctx.scope(dir), "Antigravity project guidance · trust required.", { create: dir === ctx.workspace });
+    }
+  }
+  ctx.notes.push("Antigravity loads AGENTS.md and GEMINI.md cumulatively. Project guidance remains subject to workspace trust.");
+}
+
 export async function discoverInstructions(ctx: Discovery) {
   switch (ctx.driver.id) {
     case "codex": return codex(ctx);
@@ -159,5 +188,7 @@ export async function discoverInstructions(ctx: Discovery) {
     case "claude": return claude(ctx);
     case "omp": return omp(ctx);
     case "gemini": return gemini(ctx);
+    case "pi": return pi(ctx);
+    case "antigravity": return antigravity(ctx);
   }
 }

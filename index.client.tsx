@@ -1,5 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { Action } from "@getpaseo/plugin/client/ui";
+import { Action, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { ComposerRuntimeSettingsItem, registerWorkspaceSettingsButtons } from "./client/composer-item";
 import { GlobalProviderSettingsScreen, ProvidersSettingsHub } from "./client/global-surfaces";
 import { normalizeRuntimeId } from "./shared/contracts";
@@ -25,12 +25,35 @@ export default function contribute(client: PluginClientContext) {
       Component: GlobalProviderSettingsScreen,
     }),
   );
+  cleanups.push(
+    client.addSidebarHeaderItem({
+      id: "runtime-settings",
+      title: "Runtime settings",
+      Component: ({ currentScreen, openScreen }) => (
+        <SidebarRow
+          icon="SlidersHorizontal"
+          active={currentScreen?.screenId === "provider-global-settings" && currentScreen.params.mode !== "workspace"}
+          onPress={() => openScreen({ screenId: "provider-global-settings", params: { mode: "global" } })}
+        />
+      ),
+    }),
+  );
 
   // 2. Workspace Entry Point: Compact setting button beside the runtime controls under the composer text input
   cleanups.push(
     client.addComposerItem({
       id: "runtime-workspace-settings",
-      Component: ComposerRuntimeSettingsItem,
+      Component: (props) => (
+        <ComposerRuntimeSettingsItem
+          {...props}
+          onOpenCompactSettings={(target) => {
+            client.openScreen({
+              screenId: "provider-global-settings",
+              params: { mode: "workspace", ...target },
+            });
+          }}
+        />
+      ),
     }),
   );
 
