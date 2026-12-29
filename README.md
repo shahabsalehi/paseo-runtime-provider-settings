@@ -6,11 +6,6 @@ Git URL for Paseo
 https://github.com/shahabsalehi/paseo-runtime-provider-settings.git
 ~~~
 
-<p align="center">
-  <img src="assets/mobile-categories.png" width="285" alt="OpenCode settings by category">
-  <img src="assets/mobile-override.png" width="285" alt="Claude Code workspace override">
-</p>
-
 A [Paseo](https://paseo.sh) plugin for editing coding-agent settings. Inspect where a value comes from, change a global default or workspace override, and preview the combined settings before opening a new session.
 
 ## Supported Runtimes
@@ -29,7 +24,7 @@ All runtimes are optional. The plugin checks the connected daemon’s `PATH`, av
 
 ## Features
 
-- **Global & Workspace scopes:** Open **Runtime settings** directly from the Paseo sidebar to edit machine-wide defaults. Open workspace overrides from the composer bar (wide modal or compact full-screen route), workspace header **⋯ → Workspace runtime settings**, Command Center, or `/runtime-settings`. The plugin also remains available under **Settings → Plugins**.
+- **Global & Workspace scopes:** Open **Runtime settings** directly from the Paseo sidebar to edit machine-wide defaults. The runtime list illustrates how workspace overrides work and marks the Settings button under the chat input. Open workspace overrides from the composer bar (wide modal or compact full-screen route), workspace header **⋯ → Workspace runtime settings**, Command Center, or `/runtime-settings`. The plugin also remains available under **Settings → Plugins**.
 - **Inheritance & one-click reset:** Workspaces inherit Global defaults automatically. Only deliberate overrides are written to workspace files, and any overridden key can be reset back to its inherited value.
 - **Instructions:** See which files supply guidance, why one takes priority, and which may load on demand. Open one file, review the change, then save. Use **Settings options → Choose a workspace** to compare project files with global defaults. Parent and managed files stay read-only.
 - **OpenCode file order:** In a workspace, open **Settings options** to see inherited and local files in order. **Save changes to** selects one file when several are available. Direct files load before `.opencode` files, even in a nested project. Parent folders are read-only from the child workspace.

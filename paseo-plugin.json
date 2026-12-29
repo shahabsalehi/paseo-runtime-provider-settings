@@ -7,7 +7,8 @@
   "media": [
     "assets/desktop-workspace-modal.png",
     "assets/mobile-categories.png",
-    "assets/mobile-override.png"
+    "assets/mobile-override.png",
+    "assets/workspace-settings-guide.png"
   ],
   "requirements": {
     "paseo": ">=0.22.1"

@@ -10,9 +10,10 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Image, Pressable, Text, View } from "react-native";
 import { listProvidersRpc, type ProviderSummary } from "../shared/contracts";
 import { ProviderSettingsEditor } from "./editor";
+import { workspaceSettingsGuide } from "./workspace-settings-guide";
 
 function ProviderRuntimeRow({
   provider,
@@ -55,6 +56,43 @@ function ProviderRuntimeRow({
  */
 export function ProvidersSettingsHub({ theme, layout, host }: PluginSurfaceProps) {
   return <RuntimeProviderDirectory key={host.id} host={host} theme={theme} layout={layout} mode="global" inSettings />;
+}
+
+function WorkspaceScopeGuide({ theme }: { theme: PluginSurfaceProps["theme"] }) {
+  return (
+    <SettingsSection title="How workspace settings work">
+      <SettingsCard>
+        <View style={{ padding: 16, gap: 12 }}>
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>Global defaults</Text>
+            <Text style={{ color: theme.colors.foregroundMuted }}>
+              Choose a runtime above to edit its defaults on this host. Workspaces inherit them unless you set an override.
+            </Text>
+          </View>
+          <View style={{ height: 1, backgroundColor: theme.colors.border }} />
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>Workspace overrides</Text>
+            <Text style={{ color: theme.colors.foregroundMuted }}>
+              Create or open a Paseo workspace, choose a runtime and model, then use its Settings button below the chat input.
+              If prompted, select the workspace to edit.
+            </Text>
+          </View>
+          <Image
+            source={{ uri: workspaceSettingsGuide }}
+            resizeMode="contain"
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel="Desktop chat composer with the workspace runtime Settings button highlighted beside the model controls below the input."
+            style={{ width: "100%", maxWidth: 720, aspectRatio: 1200 / 340, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 }}
+          />
+          <Text style={{ color: theme.colors.foregroundMuted }}>
+            Workspace changes affect only that workspace’s native configuration. Reset an override to inherit the global value again.
+            On phones, use Runtime settings in the workspace controls.
+          </Text>
+        </View>
+      </SettingsCard>
+    </SettingsSection>
+  );
 }
 
 function RuntimeProviderDirectory({
@@ -123,8 +161,9 @@ function RuntimeProviderDirectory({
     </SettingsSection>
   );
   const padding = layout.compact ? 14 : 22;
-  return inSettings ? <View style={{ padding }}>{picker}</View> : (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding }}>{picker}</ScrollView>
+  const guide = mode === "global" ? <WorkspaceScopeGuide theme={theme} /> : null;
+  return inSettings ? <View style={{ padding, gap: 18 }}>{picker}{guide}</View> : (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding, gap: 18 }}>{picker}{guide}</ScrollView>
   );
 }
 

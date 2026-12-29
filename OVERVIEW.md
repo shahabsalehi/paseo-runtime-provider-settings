@@ -4,8 +4,8 @@ All seven runtimes are optional. Runtimes available through Paseo, found on the 
 
 Global defaults and workspace overrides use the same schema-driven interface across desktop, web, iOS, and Android:
 
-1. In Paseo’s sidebar, open **Runtime settings**, then select a detected runtime. Workspaces inherit its global settings. The plugin also remains available under **Settings → Plugins**.
-2. Use the active runtime’s **Settings** action under the prompt on both wide and compact layouts; compact opens the full-screen settings route. The workspace header also provides **⋯ → Workspace runtime settings**. If no workspace is known yet, choose an existing workspace before editing. Workspace edits can be reset to the inherited value.
+1. In Paseo’s sidebar, open **Runtime settings**, then select a detected runtime. The illustrated guide below the runtime list marks the workspace Settings button under the chat input. Workspaces inherit global settings unless you set an override. The plugin also remains available under **Settings → Plugins**.
+2. Create or open a Paseo workspace and use the active runtime’s **Settings** action under the prompt; compact layouts offer **Runtime settings** in the workspace controls. The workspace header also provides **⋯ → Workspace runtime settings**. If no workspace is known yet, choose an existing workspace before editing. Reset an override to inherit its global value again.
 
 Open a category such as **Agents**, **Providers**, or **MCP Servers**, or use **Search settings** to go directly to a field. The scope stays visible while you edit. Use **Settings options** to switch workspaces or files, inspect effective settings, open the raw editor, or refresh the schema.
 
